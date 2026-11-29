@@ -1,2 +1,446 @@
 # offline-first-microservices
-A case study in offline-first, polyglot microservices architecture applied to MedicalField, an emergency medical record system for pre-hospital care.
+
+> Estudo de caso de arquitetura **offline-first** com **microsserviços poliglotas** (Go, Java e Python), aplicado ao **MedicalField**: um prontuário médico de emergência para atendimento pré-hospitalar (SAMU, ambulâncias de rodovia, cenários de desastre).
+
+Projeto desenvolvido como trabalho final da disciplina **Arquiteturas de Software (4815206)** da Univates, semestre 2026/B.
+
+---
+
+## Sumário
+
+- [O problema](#o-problema)
+- [Visão geral da arquitetura](#visão-geral-da-arquitetura)
+- [Stack](#stack)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Microsserviços](#microsserviços)
+- [Aplicações (GUI)](#aplicações-gui)
+- [Comunicação](#comunicação)
+- [Autenticação](#autenticação)
+- [Auditoria e logs de acesso](#auditoria-e-logs-de-acesso)
+- [Persistência](#persistência)
+- [Sincronização offline](#sincronização-offline)
+- [Padrões de projeto](#padrões-de-projeto)
+- [Como executar](#como-executar)
+- [Roteiro de testes](#roteiro-de-testes)
+- [Decisões de arquitetura](#decisões-de-arquitetura)
+
+---
+
+## O problema
+
+Equipes de resgate prestam atendimento em locais onde a conexão com a internet é instável ou não existe. Durante o atendimento, é preciso registrar na hora os sinais vitais, a Escala de Glasgow, a triagem (Manchester / START) e os medicamentos administrados, tanto para evitar erros de medicação quanto para garantir a continuidade do cuidado na chegada ao hospital.
+
+Por isso o dispositivo do socorrista precisa **funcionar 100% offline** e **sincronizar** com o servidor central quando o sinal voltar, com **idempotência**, **rastreabilidade auditável** e **tratamento de conflitos**.
+
+---
+
+## Visão geral da arquitetura
+
+```mermaid
+flowchart LR
+    subgraph Campo["Dispositivo do socorrista"]
+        CLIENT["client<br/>(GUI offline-first)"]
+        LOCALDB[("Banco local<br/>embarcado")]
+        CLIENT --- LOCALDB
+    end
+
+    subgraph VM["VM Univates — Docker Compose"]
+        GW["gateway<br/>Nginx :80"]
+        ADMIN["admin<br/>(React)"]
+        AUTH["auth<br/>Go"]
+        CLIN["clinical<br/>Java / Spring Boot"]
+        DOC["document<br/>Python / FastAPI"]
+        PG[("PostgreSQL<br/>schemas: auth, clinical, audit")]
+        MAIL["Mailpit<br/>(SMTP de teste)"]
+
+        GW --> ADMIN
+        GW -->|/auth/*| AUTH
+        GW -->|/pessoa /prontuario<br/>/atendimento /medicamento /sync| CLIN
+        GW -->|/ficha/* /log| DOC
+        DOC -->|gRPC| CLIN
+        DOC --> MAIL
+        AUTH --> PG
+        CLIN --> PG
+        DOC --> PG
+    end
+
+    CLIENT -->|REST / HTTP| GW
+    BROWSER["Navegador"] -->|HTTP| GW
+```
+
+Princípios:
+
+- **Ponto de entrada único:** os GUIs e o Postman falam só com o **API Gateway** (Nginx). Os serviços e o banco não ficam expostos para fora da rede Docker.
+- **REST para fora, gRPC para dentro:** os clientes usam REST/JSON, e a comunicação interna entre serviços usa gRPC.
+- **Independência em tempo de execução:** cada serviço é um processo e um contêiner próprio, com um schema próprio no banco.
+- **Auditoria em todas as camadas:** todos os serviços registram cada requisição num formato único.
+
+---
+
+## Stack
+
+| Componente | Tecnologia | Papel |
+|---|---|---|
+| `auth` | **Go** (chi/gin, golang-jwt, bcrypt, pgx) | Autenticação e emissão de JWT |
+| `clinical` | **Java 21 / Spring Boot** | Domínio clínico e sincronização |
+| `document` | **Python / FastAPI** (WeasyPrint/ReportLab, smtplib) | Ficha de atendimento em PDF, e-mail, logs offline |
+| `gateway` | **Nginx** | API Gateway / proxy reverso |
+| `admin` | **React + TypeScript** | Portal administrativo (web) |
+| `client` | **PWA: React + TypeScript + Vite** (vite-plugin-pwa / Workbox) | Aplicação do socorrista, offline-first |
+| Banco central | **PostgreSQL 16** | Prontuários, atendimentos, auditoria |
+| Banco local | **IndexedDB** via **Dexie.js** | Gravação offline no cliente |
+| E-mail (dev) | **Mailpit** | Captura dos e-mails enviados, com interface web |
+| Infraestrutura | **Docker + Docker Compose** | Execução na VM da Univates |
+| Contratos internos | **Protocol Buffers / gRPC** | Document → Clinical |
+
+---
+
+## Estrutura do repositório
+
+Monorepo com o backend em `services/`, as interfaces em `apps/` e o código compartilhado em `packages/`.
+
+```
+offline-first-microservices/
+├── docker-compose.yml
+├── .env.example                 # JWT_SECRET, POSTGRES_*, SMTP_* (o .env real NÃO é versionado)
+├── README.md
+│
+├── services/                    # backend: sobe no Docker Compose
+│   ├── auth/            # Go
+│   │   ├── Dockerfile
+│   │   ├── go.mod
+│   │   ├── cmd/server/main.go
+│   │   └── internal/
+│   │       ├── middleware/      # access log + validação JWT
+│   │       ├── handler/
+│   │       └── repository/
+│   │
+│   ├── clinical/        # Java / Spring Boot
+│   │   ├── Dockerfile           # multi-stage (maven → JRE)
+│   │   ├── pom.xml
+│   │   └── src/main/java/.../
+│   │       ├── filter/          # AccessLogFilter, JwtFilter
+│   │       ├── grpc/            # servidor gRPC + interceptors
+│   │       ├── sync/strategy/   # estratégias de resolução de conflitos
+│   │       ├── repository/
+│   │       └── controller/
+│   │
+│   └── document/        # Python / FastAPI
+│       ├── Dockerfile
+│       ├── requirements.txt
+│       └── app/
+│           ├── middleware/      # access log + validação JWT
+│           ├── grpc_client/     # cliente gRPC do clinical
+│           ├── pdf/
+│           └── mail/
+│
+├── apps/                        # interfaces gráficas
+│   ├── admin/            # React, roda na VM (entra no compose)
+│   │   ├── Dockerfile
+│   │   └── src/
+│   └── client/              # app do socorrista, roda local (fora do compose)
+│       ├── README.md
+│       └── src/
+│           ├── db/              # Repository + adaptadores do banco local
+│           ├── sync/            # Outbox + Observer do simulador de rede
+│           └── ui/
+│
+├── packages/
+│   └── shared/                  # tipos TS, cliente HTTP, validações, auth
+│
+├── gateway/
+│   └── nginx.conf
+│
+├── proto/                       # contratos gRPC compartilhados
+│   └── clinical.proto
+│
+├── db/
+│   └── init/
+│       ├── 01_schemas.sql       # schemas auth, clinical, audit
+│       ├── 02_tables.sql
+│       └── 03_seed.sql          # profissionais e medicamentos iniciais
+│
+└── docs/
+    ├── arquitetura.png
+    ├── api/                     # OpenAPI de cada serviço
+    ├── postman_collection.json
+    ├── log-contract.md
+    ├── modelagem-db.md
+    └── roteiro-testes.md
+```
+
+---
+
+## Microsserviços
+
+### `auth` (Go)
+
+Autentica o profissional de saúde (CRM, COREN ou ID de socorrista) e emite o JWT.
+
+| Método | Rota | Autenticada | Ação |
+|---|---|---|---|
+| POST | `/auth/login` | Não | Autentica e retorna o token |
+| GET | `/profissional` | Sim | Lista os profissionais cadastrados |
+
+### `clinical` (Java / Spring Boot)
+
+O núcleo do domínio: pessoas, prontuários, atendimentos, medicamentos e a sincronização offline.
+
+| Método | Rota | Autenticada | Ação |
+|---|---|---|---|
+| GET | `/medicamento` | Sim | Lista todos os medicamentos |
+| POST | `/pessoa` | Sim | Cadastra uma pessoa |
+| GET | `/prontuario` | Sim | Lista todos os prontuários |
+| GET | `/prontuario/{id}` | Sim | Obtém o prontuário de uma pessoa |
+| POST | `/prontuario` | Sim | Cadastra um prontuário |
+| GET | `/atendimento/{id}` | Sim | Lista os atendimentos de uma pessoa |
+| POST | `/atendimento` | Sim | Cadastra um atendimento |
+| GET | `/sync/pull` | Sim | Cliente baixa os dados de apoio atualizados |
+| POST | `/sync/push` | Sim | Cliente envia o lote de registros feitos offline |
+
+Também expõe o serviço gRPC `ClinicalService`, usado internamente pelo `document`.
+
+### `document` (Python / FastAPI)
+
+Gera a ficha de atendimento, envia por e-mail e recebe os logs gerados offline.
+
+| Método | Rota | Autenticada | Ação |
+|---|---|---|---|
+| GET | `/ficha/{atendimentoId}/pdf` | Sim | Gera e baixa a ficha de atendimento em PDF |
+| POST | `/ficha/{atendimentoId}/email` | Sim | Envia a ficha em anexo por e-mail (paciente ou familiar) |
+| POST | `/log` | Sim | Recebe os logs de acesso registrados offline no cliente |
+
+> A documentação completa das rotas (OpenAPI) fica em `docs/api/`, e a coleção do Postman em `docs/postman_collection.json`.
+
+---
+
+## Aplicações (GUI)
+
+São duas aplicações separadas, porque têm usuários, contextos e arquiteturas diferentes.
+
+| | `client` | `admin` |
+|---|---|---|
+| Usuário | Socorrista em campo | Hospital, central ou auditoria |
+| Onde roda | Dispositivo do socorrista | VM, servido pelo gateway |
+| Conectividade | **Offline-first** | Sempre online |
+| Banco | Local, embarcado | Nenhum (consome a API) |
+| Escrita | Intensa (atendimentos) | Praticamente só leitura |
+| No Docker Compose? | Não | Sim |
+
+### `client`
+
+- Login, com o token guardado localmente para continuar operando offline
+- Download dos dados de apoio (medicamentos, pessoas, prontuários)
+- Registro de pessoa, prontuário e atendimento, online ou offline
+- Chave **"Simular conectividade (Online / Offline)"**
+- Fila de sincronização (Outbox) disparada automaticamente quando a conexão volta
+- Registro local dos logs de acesso, enviados via `POST /log` no sync
+
+> A chave de simulação é **lógica**: em modo offline, o Repository não chama a API, grava só no banco local e enfileira a operação na Outbox. Como extra, a perda de rede real (eventos `online`/`offline` do navegador) também é tratada.
+
+### `admin`
+
+- Login
+- Listagem dos cadastros de apoio (medicamentos, profissionais)
+- Listagem dos prontuários e atendimentos consolidados
+- Geração e download da ficha em PDF, e envio por e-mail
+- Visualização dos logs de acesso (auditoria)
+
+As inserções de dados de apoio, como novos medicamentos, são feitas direto no banco, conforme o enunciado.
+
+---
+
+## Comunicação
+
+- **Externa (GUIs e Postman → backend):** REST/JSON, sempre pelo gateway em `http://<ip-da-vm>/`.
+- **Interna (Document → Clinical):** gRPC, pela rede Docker (`clinical:9090`), com o contrato em `proto/clinical.proto`. O mesmo `.proto` gera o código em Java e em Python.
+
+```proto
+service ClinicalService {
+  rpc GetAtendimentoCompleto (AtendimentoRequest) returns (AtendimentoCompleto);
+}
+```
+
+- Os serviços se encontram pelo **nome do serviço no Compose** (`http://clinical:8080`), sem IP fixo.
+- Só o **gateway** (porta 80) e a interface do **Mailpit** (porta 8025) são expostos para fora da VM.
+
+---
+
+## Autenticação
+
+- O `auth` emite um **JWT** com o identificador do profissional (CRM, COREN ou ID de socorrista) e o perfil dele.
+- **Cada serviço valida o token sozinho**, com a mesma chave (`JWT_SECRET`), sem consultar o `auth` a cada requisição. Isso evita que o Auth vire um gargalo ou um ponto único de falha.
+- Todas as rotas exigem token, com exceção de `POST /auth/login`.
+- Nas chamadas gRPC, o token vai nos metadata (`authorization: Bearer ...`) e é validado por um interceptor.
+
+---
+
+## Auditoria e logs de acesso
+
+Atende ao requisito de rastreabilidade (LGPD e regulamentações de saúde).
+
+**Um middleware por serviço**, cada um na sua linguagem:
+
+| Serviço | Implementação |
+|---|---|
+| auth (Go) | wrapper de `http.Handler` |
+| clinical (Java) | `OncePerRequestFilter` (HTTP) + `ServerInterceptor` (gRPC) |
+| document (Python) | `@app.middleware("http")` |
+
+**Contrato único de log** (detalhado em `docs/log-contract.md`):
+
+```json
+{
+  "timestamp": "2026-11-29T17:00:00.000Z",
+  "servico": "clinical",
+  "origem": "server",
+  "ip": "10.0.0.15",
+  "profissional_id": "CRM12345",
+  "metodo": "POST",
+  "rota": "/atendimento",
+  "status": 201,
+  "tempo_ms": 42,
+  "request_id": "6f1c2c1e-..."
+}
+```
+
+Como os logs são unificados:
+
+1. **Destino único:** todos os serviços gravam na tabela `audit.access_log` do PostgreSQL.
+2. **Correlação:** o header `X-Request-ID` é lido ou gerado pelo middleware e repassado nas chamadas entre serviços, inclusive nos metadata gRPC.
+3. **Logs do cliente offline:** são guardados no banco local e enviados via `POST /log`. Entram na mesma tabela com `origem = "client"`.
+4. **Requisições não autenticadas também são registradas** (por exemplo, 401 com `profissional_id = null`).
+5. **Extra:** cada serviço também imprime o log em JSON no stdout, para acompanhar ao vivo com `docker compose logs -f`.
+
+---
+
+## Persistência
+
+**Servidor central:** um contêiner PostgreSQL com **um schema por serviço**, para manter cada serviço dono dos seus dados.
+
+| Schema | Dono | Conteúdo |
+|---|---|---|
+| `auth` | auth | profissionais, credenciais |
+| `clinical` | clinical | pessoas, prontuários, atendimentos, medicamentos, sinais vitais |
+| `audit` | compartilhado (só inserção) | `access_log` |
+
+**Cliente:** banco local embarcado no navegador (**IndexedDB**, acessado via **Dexie.js**), com as mesmas entidades clínicas e mais a tabela `outbox`. Um *service worker* mantém a interface em cache, então o app abre mesmo sem conexão.
+
+A modelagem completa fica em `docs/modelagem-db.md`.
+
+---
+
+## Sincronização offline
+
+1. **IDs gerados no cliente:** todo registro criado no dispositivo recebe um **UUID**. No servidor, o `POST /sync/push` faz *upsert* por esse UUID, então reenviar o mesmo lote **não duplica** os dados (**idempotência**).
+2. **Outbox:** toda gravação local também gera uma entrada na fila `outbox` (operação, entidade, payload, data e hora).
+3. **Observer:** a interface e o motor de sync observam o estado da conectividade. Na transição offline → online, a Outbox é processada automaticamente.
+4. **Resolução de conflitos (Strategy):** se o mesmo registro foi alterado no servidor e no cliente, a estratégia configurada decide. A estratégia padrão é *last-write-wins*, priorizando o registro com o carimbo de data/hora mais recente feito pelo profissional.
+5. **Pull:** o `GET /sync/pull` traz para o cliente os dados de apoio novos ou alterados (por exemplo, medicamentos inseridos no banco).
+
+---
+
+## Padrões de projeto
+
+| Padrão | Onde |
+|---|---|
+| **Repository** | `apps/client/src/db` (banco local × API remota) e camada de dados dos serviços |
+| **Strategy** | `services/clinical/.../sync/strategy`: algoritmos de resolução de conflitos |
+| **Observer** | `apps/client/src/sync`: estado da rede dispara a Outbox |
+| **Outbox** | Fila local de operações pendentes de sincronização |
+| **API Gateway** | `gateway/`: ponto de entrada único |
+| **Chain of Responsibility / Middleware** | Pipeline de access log + autenticação em cada serviço |
+
+---
+
+## Como executar
+
+### Pré-requisitos
+
+- Docker e Docker Compose
+- Node.js (para rodar o `client` localmente)
+
+### Backend e portal (VM)
+
+```bash
+git clone https://github.com/<usuario>/offline-first-microservices.git
+cd offline-first-microservices
+cp .env.example .env          # ajuste JWT_SECRET, senhas e SMTP
+docker compose up --build -d
+```
+
+| Recurso | URL |
+|---|---|
+| API (gateway) | `http://<ip-da-vm>/` |
+| Portal administrativo | `http://<ip-da-vm>/` |
+| Mailpit (e-mails enviados) | `http://<ip-da-vm>:8025` |
+
+Logs ao vivo de todos os serviços:
+
+```bash
+docker compose logs -f auth clinical document
+```
+
+Inserir dados direto no banco (passo 9 do roteiro):
+
+```bash
+docker compose exec postgres psql -U $POSTGRES_USER -d medicalfield
+```
+
+### Cliente (dispositivo do socorrista)
+
+Instruções em [`apps/client/README.md`](apps/client/README.md). O cliente precisa apontar para o gateway pela variável `API_BASE_URL=http://<ip-da-vm>`.
+
+---
+
+## Roteiro de testes
+
+| # | Aplicação | Ação |
+|---|---|---|
+| 1 | Portal | Autenticar |
+| 2 | Portal | Listar cadastros |
+| 3 | Portal | Listar prontuários |
+| 4 | Portal | Listar atendimentos |
+| 5 | Cliente | Autenticar |
+| 6 | Cliente | Sincronizar dados a partir do Portal (receber dados) |
+| 7 | Cliente | **Online:** registrar um atendimento |
+| 8 | Portal | Listar atendimentos: visualizar o atendimento registrado |
+| 9 | Banco | Inserir novos medicamentos direto no banco |
+| 10 | Portal | Listar atendimentos |
+| 11 | Cliente | Sincronizar dados a partir do Portal (receber dados) |
+| 12 | Cliente | **Offline:** criar pessoa, criar prontuário, registrar atendimento |
+| 13 | Portal | Listar prontuários e atendimentos: o cadastro novo **não** deve aparecer |
+| 14 | Cliente | **Online:** sincronizar dados para o Portal |
+| 15 | Portal | Listar prontuários e atendimentos: o cadastro novo **deve** aparecer |
+| 16 | Portal | Gerar a ficha de atendimento (PDF) |
+| 17 | Portal / Mailpit | Mostrar o e-mail enviado com a ficha em anexo |
+
+O detalhamento de cada passo fica em `docs/roteiro-testes.md`.
+
+---
+
+## Decisões de arquitetura
+
+| # | Decisão | Justificativa |
+|---|---|---|
+| 1 | **3 microsserviços por responsabilidade de negócio** (Auth, Clinical, Document) | A divisão segue os contextos do domínio, e não as tabelas do banco. O Document é periférico: se cair, o atendimento continua. |
+| 2 | **Go, Java e Python** | Atende ao requisito poliglota, com cada linguagem onde é mais forte: Go para um serviço leve e muito acessado, Java para o domínio rico em padrões, Python para PDF e e-mail. |
+| 3 | **Docker Compose** | Uma execução reproduzível na VM com um único comando, sem instalar runtimes manualmente. |
+| 4 | **Monorepo** (`services/`, `apps/`, `packages/`) | Entrega única, contratos compartilhados (proto, tipos, log) e documentação centralizada. A independência entre os serviços é garantida em tempo de execução, não pela estrutura de repositórios. |
+| 5 | **API Gateway com Nginx** | Ponto de entrada único, sem CORS, serviços internos protegidos. |
+| 6 | **REST externo + gRPC interno** | O REST atende aos GUIs e ao Postman. O gRPC dá um contrato fortemente tipado entre linguagens na chamada Document → Clinical. |
+| 7 | **JWT validado localmente em cada serviço** | Sem dependência síncrona do Auth em cada requisição. |
+| 8 | **Middleware de log em cada serviço + tabela única de auditoria** | Exigência do enunciado. O contrato único e o `request_id` permitem rastrear uma operação de ponta a ponta. |
+| 9 | **Um PostgreSQL com um schema por serviço** | Isolamento lógico dos dados sem o custo operacional de vários bancos. |
+| 10 | **Admin e cliente como aplicações separadas** | Usuários e arquiteturas opostos (online × offline-first), menor privilégio no dispositivo de campo, e a separação deixa clara a prova do sync (passos 13 e 15). |
+| 11 | **UUID gerado no cliente + upsert** | Idempotência do sync: reenviar não duplica. |
+| 12 | **Mailpit no ambiente de desenvolvimento** | Demonstra o envio de e-mail sem depender de um provedor externo. |
+| 13 | **Cliente como PWA (React + Dexie/IndexedDB)** | Menor risco técnico na apresentação (roda no navegador do notebook ou do celular), funciona offline via service worker, pode ser instalado como app e reaproveita a stack e o código do `admin` (React + TypeScript, `packages/shared`). |
+
+### Decisões pendentes
+
+Nenhuma decisão de arquitetura pendente. Detalhes de implementação (bibliotecas específicas, modelagem detalhada) são registrados em `docs/` conforme forem definidos.
+
+---
+
+<sub>Desenvolvido como trabalho final da disciplina Arquiteturas de Software — Univates, 2026/B.</sub>
