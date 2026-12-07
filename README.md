@@ -257,7 +257,7 @@ As inserções de dados de apoio, como novos medicamentos, são feitas direto no
 
 ```proto
 service ClinicalService {
-  rpc GetAtendimentoCompleto (AtendimentoRequest) returns (AtendimentoCompleto);
+  rpc GetEncounterDetails (EncounterRequest) returns (EncounterDetails);
 }
 ```
 

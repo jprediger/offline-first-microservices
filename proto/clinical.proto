@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+// Contrato interno Document -> Clinical.
+// O mesmo arquivo gera o código em Java (clinical) e em Python (document).
+// Metadata esperados em toda chamada:
+//   authorization: Bearer <jwt>
+//   x-request-id:  <uuid>
+
+package medicalfield.clinical.v1;
+
+option java_multiple_files = true;
+option java_package = "br.univates.medicalfield.clinical.grpc.v1";
+
+service ClinicalService {
+  // Atendimento completo, usado para montar a ficha (PDF).
+  rpc GetEncounterDetails (EncounterRequest) returns (EncounterDetails);
+}
+
+message EncounterRequest {
+  string encounter_id = 1;  // UUID
+}
+
+// Campos detalhados no E6, junto com a modelagem do E1.
+message EncounterDetails {
+  string encounter_id = 1;
+  Patient patient = 2;
+  string started_at = 3;       // ISO-8601
+  string professional_id = 4;
+}
+
+message Patient {
+  string id = 1;
+  string name = 2;
+}
