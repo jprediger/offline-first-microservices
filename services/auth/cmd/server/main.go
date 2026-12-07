@@ -11,21 +11,58 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/medicalfield/offline-first-microservices/services/auth/internal/audit"
+	"github.com/medicalfield/offline-first-microservices/services/auth/internal/config"
 	"github.com/medicalfield/offline-first-microservices/services/auth/internal/handler"
+	"github.com/medicalfield/offline-first-microservices/services/auth/internal/middleware"
+	"github.com/medicalfield/offline-first-microservices/services/auth/internal/repository"
+	"github.com/medicalfield/offline-first-microservices/services/auth/internal/token"
 )
+
+// serviceName é o valor do campo "service" no log de acesso.
+const serviceName = "auth"
+
+// accessLogBuffer é a fila de INSERTs em audit.access_log (descarta se encher).
+const accessLogBuffer = 1024
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	slog.SetDefault(logger)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", handler.Health)
-	// E2: POST /auth/login, GET /profissional
-	// E3: envolver mux com middleware.AccessLog e middleware.RequireJWT
+	// Sem JWT_SECRET forte ou sem DATABASE_URL o serviço não sobe.
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		logger.Error("configuração inválida", "err", err)
+		os.Exit(1)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err == nil {
+		err = pool.Ping(ctx)
+	}
+	cancel()
+	if err != nil {
+		logger.Error("falha ao conectar no banco", "err", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	// Log de acesso: stdout (ao vivo) + audit.access_log (best-effort, assíncrono).
+	dbSink := audit.NewPostgresSink(pool, accessLogBuffer, func(err error) {
+		logger.Warn("access log não gravado no banco", "err", err)
+	})
+	sink := audit.Multi{audit.NewWriterSink(os.Stdout), dbSink}
 
 	srv := &http.Server{
-		Addr:              ":" + env("PORT", "8080"),
-		Handler:           mux,
+		Addr:              ":" + cfg.Port,
+		Handler:           routes(repository.NewPostgres(pool), token.NewManager(cfg.JWTSecret, cfg.JWTTTL), sink),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
@@ -40,14 +77,30 @@ func main() {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(ctx)
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelShutdown()
+	_ = srv.Shutdown(shutdownCtx)
+	// Depois do Shutdown nenhuma requisição nova entra: esvazia a fila antes de fechar o pool.
+	if err := dbSink.Close(shutdownCtx); err != nil {
+		logger.Warn("fila do access log não esvaziou no shutdown", "err", err)
+	}
 }
 
-func env(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
+// routes monta a Chain of Responsibility do auth: RequestID → AccessLog → JWT → rota.
+//
+// RequestID e AccessLog são globais (valem para /health, o login e até os 404/405),
+// e o AccessLog fica antes do JWT para os 401 também irem para a auditoria.
+// O elo JWT fica por rota: /health e POST /auth/login ficam de fora sem lista de exceções.
+func routes(store handler.ProfessionalStore, tokens *token.Manager, sink audit.Sink) http.Handler {
+	requireJWT := middleware.RequireJWT(tokens)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", handler.Health)
+	mux.Handle("POST /auth/login", handler.NewLogin(store, tokens))
+	mux.Handle("GET /profissional", requireJWT(handler.NewProfessionals(store)))
+
+	return middleware.Chain(mux,
+		middleware.RequestID,
+		middleware.AccessLog(serviceName, sink),
+	)
 }

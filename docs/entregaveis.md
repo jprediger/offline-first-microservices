@@ -49,7 +49,7 @@ Esqueleto de todos os componentes, sem regra de negócio.
 
 ## E2 — Auth (Go)
 
-- `POST /auth/login` (bcrypt + JWT HS256 com `sub`, `perfil`, `exp`)
+- `POST /auth/login` (bcrypt + JWT HS256 com `sub`, `role`, `name`, `registration_type`, `iss`, `exp`)
 - `GET /profissional` (autenticada)
 - Repository com pgx
 
@@ -67,7 +67,9 @@ Esqueleto de todos os componentes, sem regra de negócio.
 ## E4 — Clinical: domínio e CRUD
 
 - Entidades: pessoa, prontuário, atendimento (sinais vitais, Glasgow, triagem, medicamentos administrados), medicamento
-- Rotas `GET/POST` do README
+- Rotas `GET/POST` do README, mais `GET /atendimento` (todos os atendimentos, para a listagem do portal)
+- `{id}` de `GET /prontuario/{id}` e `GET /atendimento/{id}` é o id da **pessoa**
+- Erros no formato `{"error": ...}` (validação com `details`): 400, 404, 409 (id ou prontuário repetido) e 422 (pessoa ou medicamento inexistente)
 
 **Pronto quando:** dá para criar pessoa → prontuário → atendimento pelo Postman e listar tudo.
 

@@ -82,7 +82,7 @@ Princípios:
 | Componente | Tecnologia | Papel |
 |---|---|---|
 | `auth` | **Go** (net/http da stdlib, golang-jwt, bcrypt, pgx) | Autenticação e emissão de JWT |
-| `clinical` | **Java 21 / Spring Boot** | Domínio clínico e sincronização |
+| `clinical` | **Java 21 / Spring Boot** (Spring MVC, JDBC com `JdbcClient`, java-jwt) | Domínio clínico e sincronização |
 | `document` | **Python / FastAPI** (WeasyPrint/ReportLab, smtplib) | Ficha de atendimento em PDF, e-mail, logs offline |
 | `gateway` | **Nginx** | API Gateway / proxy reverso |
 | `admin` | **React + TypeScript** | Portal administrativo (web) |
@@ -199,6 +199,7 @@ O núcleo do domínio: pessoas, prontuários, atendimentos, medicamentos e a sin
 | GET | `/prontuario` | Sim | Lista todos os prontuários |
 | GET | `/prontuario/{id}` | Sim | Obtém o prontuário de uma pessoa |
 | POST | `/prontuario` | Sim | Cadastra um prontuário |
+| GET | `/atendimento` | Sim | Lista todos os atendimentos, do mais recente ao mais antigo (portal) |
 | GET | `/atendimento/{id}` | Sim | Lista os atendimentos de uma pessoa |
 | POST | `/atendimento` | Sim | Cadastra um atendimento |
 | GET | `/sync/pull` | Sim | Cliente baixa os dados de apoio atualizados |
@@ -274,7 +275,7 @@ service ClinicalService {
 
 ## Autenticação
 
-- O `auth` emite um **JWT** com o identificador do profissional (CRM, COREN ou ID de socorrista) e o perfil dele.
+- O `auth` emite um **JWT HS256** com o registro do profissional em `sub` (CRM, COREN ou ID de socorrista), `role`, `name`, `registration_type`, `iss = "medicalfield-auth"` e `exp`. Quem valida aceita **só HS256**, exige o issuer e o `exp`, e rejeita `alg: none`.
 - **Cada serviço valida o token sozinho**, com a mesma chave (`JWT_SECRET`), sem consultar o `auth` a cada requisição. Isso evita que o Auth vire um gargalo ou um ponto único de falha.
 - Todas as rotas exigem token, com exceção de `POST /auth/login`.
 - Nas chamadas gRPC, o token vai nos metadata (`authorization: Bearer ...`) e é validado por um interceptor.
@@ -403,6 +404,31 @@ Inserir dados direto no banco (passo 9 do roteiro):
 docker compose exec postgres psql -U $POSTGRES_USER -d medicalfield
 ```
 
+### Testes automatizados
+
+Os testes de unidade não precisam do banco. Os de integração usam o Postgres do compose e rodam na rede `medicalfield-net`, porque o banco não fica exposto. Com o `.env` carregado (`set -a; . ./.env; set +a`):
+
+```bash
+# auth (Go): unidade; integração com -tags integration
+cd services/auth && go test ./...
+docker run --rm --network medicalfield-net -v "$PWD":/src -w /src \
+  -e DATABASE_URL="postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB" \
+  golang:1.27 go test -race -tags integration ./...
+
+# clinical (Java): sem IT_DATABASE_URL, o ClinicalApiIntegrationTest é pulado
+docker run --rm --network medicalfield-net -v "$PWD/services/clinical":/src -v m2cache:/root/.m2 -w /src \
+  -e IT_DATABASE_URL="jdbc:postgresql://postgres:5432/$POSTGRES_DB" \
+  -e IT_DATABASE_USER="$POSTGRES_USER" -e IT_DATABASE_PASSWORD="$POSTGRES_PASSWORD" \
+  maven:3.9-eclipse-temurin-21 mvn -B test
+
+# document (Python): sem IT_DATABASE_URL, o teste de integração é pulado
+docker run --rm --network medicalfield-net -v "$PWD/services/document":/src -w /src \
+  -e IT_DATABASE_URL="postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB" \
+  python:3.13-slim sh -c "pip install -q -r requirements-dev.txt && python -m pytest -q"
+```
+
+> Depois de `docker compose up --build` de um serviço só, reinicie o gateway (`docker compose restart gateway`): o Nginx resolve os nomes dos upstreams na partida e continua mandando para o IP do contêiner antigo (502).
+
 ### Cliente (dispositivo do socorrista)
 
 Instruções em [`apps/client/README.md`](apps/client/README.md). O cliente precisa apontar para o gateway pela variável `API_BASE_URL=http://<ip-da-vm>`.
@@ -452,6 +478,7 @@ O detalhamento de cada passo fica em `docs/roteiro-testes.md`.
 | 11 | **UUID gerado no cliente + upsert + registro do `commandId`** (*Idempotent Receiver*) | Idempotência do sync: reenviar não duplica. |
 | 12 | **Mailpit no ambiente de desenvolvimento** | Demonstra o envio de e-mail sem depender de um provedor externo. |
 | 13 | **Cliente como PWA (React + Dexie/IndexedDB)** | Menor risco técnico na apresentação (roda no navegador do notebook ou do celular), funciona offline via service worker, pode ser instalado como app e reaproveita a stack e o código do `admin` (React + TypeScript, `packages/shared`). |
+| 14 | **JDBC explícito (`JdbcClient`) no `clinical`, sem JPA** | O sync (E5) faz upsert com `ON CONFLICT` e controle de `version`, e as tabelas usam `text[]`, colunas geradas e entidades imutáveis. SQL explícito deixa isso visível e testável, sem mapear o modelo do Hibernate. |
 
 ### Decisões pendentes
 

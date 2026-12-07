@@ -1,4 +1,6 @@
 fastapi==0.165.2
 uvicorn[standard]==0.55.0
+PyJWT==2.10.1
+psycopg[binary]==3.2.9
 # E6: grpcio, grpcio-tools, protobuf
-# E7: weasyprint (ou reportlab), psycopg[binary]
+# E7: weasyprint (ou reportlab)

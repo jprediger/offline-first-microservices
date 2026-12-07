@@ -19,6 +19,7 @@
 
     <properties>
         <java.version>21</java.version>
+        <java-jwt.version>4.5.0</java-jwt.version>
     </properties>
 
     <dependencies>
@@ -26,9 +27,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
+        <!-- JDBC explícito (JdbcClient): o sync do E5 faz upsert com ON CONFLICT e controle de version. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <!-- Validação do JWT emitido pelo auth (HS256). Sem Spring Security: ver docs/padroes-de-projeto.md §4.3. -->
+        <dependency>
+            <groupId>com.auth0</groupId>
+            <artifactId>java-jwt</artifactId>
+            <version>${java-jwt.version}</version>
         </dependency>
         <dependency>
             <groupId>org.postgresql</groupId>
