@@ -9,6 +9,8 @@ Revisão da seção [Padrões de projeto](../README.md#padrões-de-projeto) do R
 - código, rotas, campos e nomes de arquivo em inglês; comentários e documentação em português.
 
 > Os esboços mostram só assinaturas e fluxo. Nomes de pacote e de arquivo são sugestões e devem seguir o scaffolding.
+>
+> As questões em aberto foram respondidas pelo usuário em 2026-12-07; as decisões estão no [§13](#13-decisões) e já foram incorporadas às seções abaixo.
 
 ## Sumário
 
@@ -23,8 +25,8 @@ Revisão da seção [Padrões de projeto](../README.md#padrões-de-projeto) do R
 - [9. Candidatos avaliados e descartados](#9-candidatos-avaliados-e-descartados)
 - [10. Padrões de arquitetura (fora do catálogo)](#10-padrões-de-arquitetura-fora-do-catálogo)
 - [11. Riscos do sync que não dependem de padrão](#11-riscos-do-sync-que-não-dependem-de-padrão)
-- [12. Mudanças propostas no README](#12-mudanças-propostas-no-readme)
-- [13. Questões em aberto](#13-questões-em-aberto)
+- [12. Mudanças no README (aplicadas)](#12-mudanças-no-readme-aplicadas)
+- [13. Decisões](#13-decisões)
 
 ---
 
@@ -79,10 +81,13 @@ E cobrem as três linguagens do backend: Java (Strategy, Chain of Responsibility
 
 Quando o mesmo registro foi alterado no servidor e no client, alguém tem que vencer. Em vez de um `if` no `SyncService`, cada regra é uma classe com a mesma interface, e a configuração escolhe qual usar.
 
-Duas regras simples de explicar:
+**Onde pode haver conflito:** só em `patient` e `medical_record`. O atendimento e os seus filhos (avaliações com sinais vitais e Glasgow, medicações administradas) só recebem `INSERT` (decisão 2), então nunca entram em conflito.
+
+Estratégias (decisão 3):
 
 - **`last-write-wins`** (padrão): vence a alteração mais recente;
-- **`server-wins`**: o que já está no servidor nunca é sobrescrito.
+- **`server-wins`**: o que já está no servidor nunca é sobrescrito;
+- **`merge-allergies`** (extra opcional): junta as alergias dos dois lados. O argumento clínico: com last-write-wins, se um socorrista registra uma alergia e outro altera o telefone do mesmo prontuário, a alteração mais recente pode apagar a alergia.
 
 Com uma estratégia só, a interface não tem razão de existir; com duas, a troca por configuração **é** a demonstração do padrão.
 
@@ -93,17 +98,19 @@ Para saber **se há** conflito, o registro tem uma `version` controlada pelo ser
 ```java
 // sync/strategy/ConflictResolutionStrategy.java
 public interface ConflictResolutionStrategy {
-    String name();                                          // "last-write-wins", "server-wins"
+    String name();                                          // "last-write-wins", "server-wins", "merge-allergies"
     <T extends Syncable> Resolution<T> resolve(T current, T incoming);
 }
 
 public record Resolution<T>(T winner, Outcome outcome) {}
-public enum Outcome { CLIENT_APPLIED, SERVER_KEPT }
+public enum Outcome { CLIENT_APPLIED, SERVER_KEPT, MERGED }
 
+// implementado só por Patient e MedicalRecord (decisão 2)
 public interface Syncable {
     UUID id();
-    long version();            // incrementada pelo servidor a cada gravação
-    Instant modifiedAt();      // carimbo do client, corrigido pelo desvio de relógio (3.3)
+    long version();               // incrementada pelo servidor a cada gravação
+    Instant modifiedAt();         // corrigido pelo desvio de relógio do lote (decisão 4); é o que a estratégia compara
+    Instant clientModifiedAt();   // horário original do dispositivo, guardado para auditoria
     String updatedBy();
 }
 
@@ -125,6 +132,9 @@ class ServerWinsStrategy implements ConflictResolutionStrategy {
     }
 }
 
+// extra opcional: last-write-wins nos demais campos + união das alergias (só para MedicalRecord)
+@Component class MergeAllergiesStrategy implements ConflictResolutionStrategy { ... }   // Outcome.MERGED
+
 // sync/SyncService.java — quem usa a estratégia
 @Service
 class SyncService {
@@ -136,30 +146,36 @@ class SyncService {
             .orElseThrow(() -> new IllegalStateException("Unknown strategy: " + chosen));
     }
 
-    // para cada item do push:
+    // para cada item do push (patient e medical_record):
     //   current == null                         → insere
     //   item.baseVersion() == current.version() → aplica (sem conflito)
-    //   senão                                   → strategy.resolve(current, incoming) + registra em clinical.sync_conflict
+    //   senão                                   → strategy.resolve(current, incoming)
+    //                                             + INSERT em clinical.sync_conflict
+    //                                               (entity, entity_id, strategy, outcome, base_version, server_version)
 }
 ```
 
 ### 3.3 Riscos
 
-- **Relógio do dispositivo.** Last-write-wins com o carimbo do client quebra se o relógio estiver errado: um tablet com a data em 2030 vence todos os conflitos. Correção simples: o client envia no lote o `sentAt` (o relógio dele na hora do envio); o servidor calcula `offset = now − sentAt` e soma esse offset a todos os `modifiedAt` do lote. Carimbos ainda no futuro são limitados a `now`.
+- **Relógio do dispositivo (decisão 4).** Last-write-wins com o carimbo do client quebraria com o relógio errado: um tablet com a data em 2030 venceria todos os conflitos. O client envia no lote o `sentAt` (o relógio dele na hora do envio); o servidor calcula `offset = now − sentAt`, soma esse offset ao `modifiedAt` de cada item e guarda os dois horários: o original (`client_modified_at`) e o corrigido (`modified_at`). Carimbos ainda no futuro depois da correção são limitados a `now`. A correção supõe que o desvio do relógio ficou constante durante o período offline.
 - **Hora clínica × hora da edição.** A comparação usa `modifiedAt` (última alteração), não `startedAt` (hora do atendimento).
-- **Dado clínico não deveria entrar em conflito.** Recomendação: atendimentos (`encounters`), sinais vitais e medicações administradas são **imutáveis depois de criados**; cada um tem UUID próprio, então dois socorristas registrando ao mesmo tempo geram dois registros, e não um conflito. A Strategy vale para dados cadastrais (`patients`).
-- **Conflito invisível.** Gravar o desfecho em `clinical.sync_conflict` e devolvê-lo na resposta do push; sem isso, não dá para provar que a estratégia agiu.
+- **Atendimento imutável (decisão 2).** O atendimento, as avaliações (sinais vitais, Glasgow) e as medicações administradas só recebem `INSERT`. Uma correção é um registro novo com `corrects_id` apontando para o anterior, que continua no banco, como exige a Resolução CFM 1.638/2002 para o prontuário. Cada registro tem UUID próprio: dois socorristas registrando ao mesmo tempo geram dois registros, não um conflito. O servidor deve recusar (`REJECTED`) qualquer `update` nessas entidades.
+- **Last-write-wins pode apagar uma alergia.** É o motivo da estratégia opcional `merge-allergies`. Se ela não for implementada, o risco fica documentado.
+- **Conflito invisível.** Todo conflito gera uma linha em `clinical.sync_conflict` e o desfecho volta na resposta do push; sem isso, não dá para provar que a estratégia agiu.
 
 ### 3.4 Como demonstrar
 
-O roteiro de 17 passos **não tem conflito** (o passo 12 só cria registros novos). Proposta de passo extra **14b**:
+O roteiro de 17 passos **não muda** (decisão 5) e não tem nenhum conflito: o passo 12 só cria registros novos. A Strategy é demonstrada fora do roteiro, em três partes:
 
-1. Dois clients (duas janelas anônimas), ambos sincronizados.
-2. Os dois ficam offline e alteram o telefone do **mesmo** paciente.
-3. O client A sincroniza, depois o B: vence a alteração mais recente.
-4. Trocar `SYNC_STRATEGY=server-wins` no `.env`, `docker compose up -d clinical`, repetir: agora vence a primeira que chegou ao servidor.
+1. **Testes automatizados** (JUnit): um teste por estratégia (`last-write-wins` com o client mais recente, com o servidor mais recente, empate e relógio adiantado; `server-wins` sempre mantendo o servidor) e um teste do `SyncService` que monta um conflito por `baseVersion` desatualizada e verifica a linha em `clinical.sync_conflict`. Rodar ao vivo: `mvn test -Dtest='*Strategy*Test,SyncServiceTest'`.
+2. **A tabela `clinical.sync_conflict`** consultada no banco, com entidade, estratégia, resultado e versões de cada conflito:
 
-Mais: um teste JUnit por estratégia.
+   ```sql
+   SELECT entity, entity_id, strategy, outcome, base_version, server_version, created_at
+   FROM clinical.sync_conflict ORDER BY created_at DESC;
+   ```
+
+3. **A troca por variável de ambiente**: `SYNC_STRATEGY=server-wins` no `.env`, `docker compose up -d clinical`, rodar o mesmo conflito (pelo teste de integração ou por dois `POST /sync/push` no Postman com a mesma `baseVersion`) e mostrar na tabela a coluna `strategy` e o `outcome` mudando.
 
 ---
 
@@ -240,7 +256,7 @@ O registro gravado segue o contrato de log: `timestamp, service, source, ip, pro
 ### 4.3 Riscos
 
 - **Ordem errada é silenciosa.** Com o JWT antes do AccessLog, os 401 somem da auditoria sem erro nenhum. No FastAPI a ordem de registro é o inverso do que parece.
-- **Spring Security** tem uma cadeia própria com ordem própria; mais simples usar só filtros próprios (questão 6).
+- **Sem Spring Security (decisão 6).** O `clinical` usa só filtros próprios (`OncePerRequestFilter`), com a ordem explícita por `@Order` e igual à dos outros serviços. Ninguém deve acrescentar a dependência `spring-boot-starter-security` depois: ela traz uma cadeia própria, que passaria a rodar antes do AccessLog.
 - **Log que derruba a requisição.** Se o `INSERT` em `audit.access_log` falhar, a resposta não pode falhar junto: gravação *best-effort*, sempre com a cópia no stdout.
 - **IP do cliente.** Atrás do gateway todos veem o IP do Nginx: o AccessLog lê `X-Real-IP` / `X-Forwarded-For`.
 - **LGPD.** Nada de corpo de requisição nem dado de paciente no log.
@@ -315,32 +331,39 @@ export class ConnectivityMonitor {
 
 ### 6.1 A ideia
 
-Cada operação feita offline (criar paciente, criar prontuário, registrar atendimento, enviar logs) vira um **objeto** com tudo o que é preciso para executá-la depois. Os objetos ficam guardados na fila e o `SyncEngine` executa um por um quando a rede volta.
+Cada operação feita offline (criar ou alterar paciente, criar ou alterar prontuário, registrar atendimento, enviar logs) vira um **objeto** com tudo o que é preciso para executá-la depois. Os objetos ficam guardados na fila e o `SyncEngine` executa um por um quando a rede volta.
 
 | Papel no Command | No MedicalField |
 |---|---|
 | Comando | interface `SyncCommand` |
-| Comandos concretos | `CreatePatientCommand`, `CreateMedicalRecordCommand`, `CreateEncounterCommand`, `SendLogsCommand` |
+| Comandos concretos | `CreatePatientCommand`, `UpdatePatientCommand`, `CreateMedicalRecordCommand`, `UpdateMedicalRecordCommand`, `CreateEncounterCommand`, `SendLogsCommand` |
 | Quem executa de fato (*receiver*) | `ClinicalApi` (`POST /sync/push`) e `DocumentApi` (`POST /log`) |
 | Quem dispara (*invoker*) | `SyncEngine.runQueue()` |
 | Quem cria o comando | `ClinicalFacade` (§7) |
 
 O comando é gravado na **mesma transação do Dexie** que a entidade: não existe atendimento salvo sem comando na fila, nem comando sem atendimento.
 
+Não existe `UpdateEncounterCommand`: o atendimento e os seus filhos só recebem `INSERT`, e uma correção é um `CreateEncounterCommand` (ou de um filho) com `corrects_id` no payload (decisão 2).
+
 ### 6.2 Esboço
 
 ```ts
-// db/database.ts — o que já existe no scaffolding, com três campos a mais (proposta)
+// db/database.ts — formato decidido (decisão 7)
 export interface OutboxEntry {
-  seq?: number;                          // proposta: ordem garantida de criação (++seq)
-  id: string;                            // UUID da operação: idempotência no servidor
-  operation: 'create' | 'update';
-  entity: 'patient' | 'medical-record' | 'encounter' | 'access-log';
-  payload: unknown;
-  createdAt: string;                     // ISO-8601
-  attempts?: number;                     // proposta
-  status?: 'pending' | 'failed';         // proposta: 'failed' aparece na tela e não trava a fila
+  seq?: number;                                // chave auto-incremento: ordem garantida de criação
+  commandId: string;                           // UUID do comando: chave de idempotência no servidor
+  operation: 'create' | 'update';              // 'update' só para patient e medical-record
+  entity: string;                              // 'patient', 'medical-record', 'encounter', ... (nomes do E1)
+  entityId: string;                            // UUID do registro afetado
+  payload: unknown;                            // snapshot completo do registro
+  baseVersion?: number;                        // versão do servidor que o client conhecia (só em 'update')
+  createdAt: string;                           // ISO-8601, relógio do dispositivo
+  status: 'pending' | 'sending' | 'failed';    // 'failed' aparece na tela e não trava a fila
+  attempts: number;
+  lastError?: string;
 }
+
+db.version(1).stores({ outbox: '++seq, status, entity' });
 
 // sync/commands/sync-command.ts
 export interface SyncCommand {
@@ -359,8 +382,10 @@ export class CreateEncounterCommand implements SyncCommand {
 // sync/commands/registry.ts — a fila guarda dados; aqui eles voltam a ser comandos
 const builders: Record<string, (e: OutboxEntry) => SyncCommand> = {
   'create:patient':        e => new CreatePatientCommand(e),
+  'update:patient':        e => new UpdatePatientCommand(e),
   'create:medical-record': e => new CreateMedicalRecordCommand(e),
-  'create:encounter':      e => new CreateEncounterCommand(e),
+  'update:medical-record': e => new UpdateMedicalRecordCommand(e),
+  'create:encounter':      e => new CreateEncounterCommand(e),       // filhos do atendimento seguem o mesmo formato
   'create:access-log':     e => new SendLogsCommand(e),
 };
 export const toCommand = (e: OutboxEntry) => builders[`${e.operation}:${e.entity}`](e);
@@ -374,21 +399,31 @@ export class SyncEngine {
     this.running = true;
     try {
       for (const entry of await db.outbox.where('status').equals('pending').sortBy('seq')) {
-        const result = await toCommand(entry).execute(this.receivers);
-        if (result === 'done') await db.outbox.delete(entry.seq!);
-        else if (result === 'rejected') await db.outbox.update(entry.seq!, { status: 'failed' });
-        // 'retry-later': fica na fila para o próximo ciclo
+        await db.outbox.update(entry.seq!, { status: 'sending' });
+        try {
+          const result = await toCommand(entry).execute(this.receivers);
+          if (result === 'done') await db.outbox.delete(entry.seq!);
+          else if (result === 'rejected') await db.outbox.update(entry.seq!, { status: 'failed' });
+          else await db.outbox.update(entry.seq!, { status: 'pending', attempts: entry.attempts + 1 });
+        } catch (err) {                      // rede caiu, 5xx ou 401: volta para a fila sem perder nada
+          await db.outbox.update(entry.seq!, { status: 'pending', attempts: entry.attempts + 1, lastError: String(err) });
+          if (isUnauthorized(err)) this.auth.requestLogin();   // token vencido (decisão 8)
+          break;                             // para o ciclo; a ordem da fila é preservada
+        }
       }
     } finally { this.running = false; }
   }
 }
 ```
 
+No servidor, o push é idempotente pela tabela `clinical.processed_command (command_id PK)`: o `INSERT` do `commandId` acontece na mesma transação que aplica o item. Se o `commandId` já estiver lá, nada é reaplicado e a resposta é `DUPLICATE`.
+
 ### 6.3 Riscos
 
 - **Objetos com métodos não vão para o IndexedDB.** A fila guarda só **dados** (`OutboxEntry`) e o `registry.ts` reconstrói o comando na hora de executar. É o erro mais comum ao guardar Commands.
-- **Ordem paciente → prontuário → atendimento.** O atendimento não pode chegar ao servidor antes do paciente (chave estrangeira). A fila é processada em ordem de criação, que já põe o pai antes do filho. Ordenar por `createdAt` não garante isso: dois registros no mesmo milissegundo, ou um ajuste no relógio, trocam a ordem. Por isso a proposta de `++seq` no schema do Dexie (`outbox: '++seq, &id, status, createdAt'`). O servidor também reordena por tipo dentro de cada push, e devolve `MISSING_DEPENDENCY` se mesmo assim faltar o pai.
-- **Reenvio.** Se a resposta se perder depois de o servidor gravar, o comando é enviado de novo. O servidor precisa aceitar o reenvio sem duplicar (upsert pelo UUID; ver Idempotent Receiver no §10).
+- **Ordem paciente → prontuário → atendimento.** O atendimento não pode chegar ao servidor antes do paciente (chave estrangeira). A fila é processada em ordem de `seq` (auto-incremento), que já põe o pai antes do filho; `createdAt` não serviria, porque dois registros no mesmo milissegundo ou um ajuste no relógio trocariam a ordem. Uma falha interrompe o ciclo (`break`), para um filho não passar na frente do pai que ficou para trás. O servidor também reordena por tipo dentro de cada push, e devolve `MISSING_DEPENDENCY` se mesmo assim faltar o pai.
+- **Reenvio.** Se a resposta se perder depois de o servidor gravar, o comando é enviado de novo com o mesmo `commandId`, e a tabela `clinical.processed_command` impede a reaplicação (Idempotent Receiver, §10).
+- **Entrada presa em `sending`.** Se a aba fechar no meio do envio, a entrada fica em `sending` para sempre. Ao iniciar o app, voltar todas as entradas `sending` para `pending`; o reenvio é seguro pelo `commandId`.
 - **Fila travada por um item ruim.** Um comando rejeitado por validação (422) vai para `status: 'failed'` e aparece na tela; não bloqueia os seguintes.
 - **Sem desfazer.** O Command do catálogo costuma vir com *undo*; aqui não faz sentido (registro clínico não se desfaz). Dizer isso na apresentação.
 
@@ -408,7 +443,7 @@ export class SyncEngine {
 
 Registrar um atendimento envolve várias peças: gerar o UUID, gravar no Dexie, criar o comando na fila na mesma transação e pedir um sync. A tela não precisa saber de nada disso: chama `facade.createEncounter(data)`.
 
-Isso substitui o "Repository que escolhe entre o banco local e a API" do README. A fachada **sempre** grava local e enfileira; quem decide se há rede é o `SyncEngine`. Online, o sync sai na hora (o passo 7 do roteiro continua funcionando); offline, o comando espera na fila. Assim existe um caminho de escrita só, em vez de um para online e outro para offline.
+Isso substitui o "Repository que escolhe entre o banco local e a API" do README. A fachada **sempre** grava local e enfileira (decisão 1); quem decide se há rede é o `SyncEngine`. Online, o sync sai na hora (o passo 7 do roteiro continua funcionando); offline, o comando espera na fila. Assim existe um caminho de escrita só, em vez de um para online e outro para offline.
 
 ### 7.2 Esboço
 
@@ -420,15 +455,21 @@ export class ClinicalFacade {
     const encounter: Encounter = { ...data, id: crypto.randomUUID(), modifiedAt: new Date().toISOString() };
     await db.transaction('rw', db.encounters, db.outbox, async () => {
       await db.encounters.add(encounter);
-      await db.outbox.add({ id: crypto.randomUUID(), operation: 'create', entity: 'encounter',
-                            payload: encounter, createdAt: encounter.modifiedAt, status: 'pending' });
+      await db.outbox.add({ commandId: crypto.randomUUID(), operation: 'create', entity: 'encounter',
+                            entityId: encounter.id, payload: encounter, createdAt: encounter.modifiedAt,
+                            status: 'pending', attempts: 0 });
     });
     this.sync.requestSync();             // se estiver offline, não faz nada
     return encounter;
   }
 
+  // correção de atendimento = registro novo apontando para o anterior (decisão 2)
+  correctEncounter(previousId: string, data: NewEncounter): Promise<Encounter>;   // grava com corrects_id = previousId
+
   createPatient(data: NewPatient): Promise<Patient>;
+  updatePatient(id: string, changes: PatientChanges): Promise<Patient>;            // leva a baseVersion local
   createMedicalRecord(data: NewMedicalRecord): Promise<MedicalRecord>;
+  updateMedicalRecord(id: string, changes: MedicalRecordChanges): Promise<MedicalRecord>;
   listEncounters(patientId: string): Promise<Encounter[]>;
   listMedications(): Promise<Medication[]>;
   pendingCount(): Promise<number>;
@@ -524,7 +565,7 @@ Não entram na lista de padrões de projeto, mas são decisões do projeto e mer
 |---|---|---|
 | **API Gateway** | `gateway/nginx.conf` | Decisão 5. Sai da tabela de padrões. |
 | **Database per Service** (um schema por serviço) | `db/init/01_schemas.sql` | Decisão 9, sem o nome. Exceção: `audit` é compartilhado, só inserção. |
-| **Idempotent Receiver** | `POST /sync/push`, `POST /log` | Decisão 11, sem o nome. É o que torna seguro o reenvio dos comandos. |
+| **Idempotent Receiver** | `POST /sync/push` (tabela `clinical.processed_command`), `POST /log` | Decisão 11, sem o nome. É o que torna seguro o reenvio dos comandos. |
 | **Correlation Identifier** | `X-Request-ID` no gateway, middlewares e metadata gRPC | Citado como "correlação". |
 | **Access Token** | JWT validado em cada serviço | Decisão 7, sem o nome. |
 | **Repository** | Camada de dados dos serviços | Detalhe de implementação. |
@@ -533,19 +574,19 @@ Não entram na lista de padrões de projeto, mas são decisões do projeto e mer
 
 ## 11. Riscos do sync que não dependem de padrão
 
-- **Push com resposta por item.** Uma transação para o lote inteiro faz um item inválido travar os outros. Processar item a item e devolver o desfecho de cada um: `APPLIED`, `DUPLICATE`, `CONFLICT_RESOLVED`, `MISSING_DEPENDENCY`, `REJECTED`. Contrato sugerido: `PushRequest { sentAt, items[] }`, `PushItem { id, operation, entity, entityId, baseVersion, payload }`, `PushResult { id, status, serverVersion, message }`.
-- **Token expirado depois de horas offline.** O turno pode passar da validade do JWT. Num 401, a fila **não** é descartada: o sync para, a tela pede novo login e continua.
+- **Push com resposta por item.** Uma transação para o lote inteiro faz um item inválido travar os outros. Processar item a item e devolver o desfecho de cada um: `APPLIED`, `DUPLICATE`, `CONFLICT_RESOLVED`, `MISSING_DEPENDENCY`, `REJECTED`. Contrato sugerido: `PushRequest { sentAt, items[] }`, `PushItem { commandId, operation, entity, entityId, baseVersion, payload }`, `PushResult { commandId, status, serverVersion, message }`.
+- **Token vencido: risco aceito (decisão 8).** O JWT vale 12 h (um turno) e não há refresh token. Offline, o client **não** valida o token: o socorrista continua registrando mesmo com o token vencido. Se o token estiver vencido na hora do sync, o servidor responde 401, o client pede login de novo e a fila fica intacta. Consequências aceitas: um dispositivo perdido continua abrindo o app offline com a sessão salva, e um turno maior que 12 h exige novo login antes de sincronizar.
 - **Cursor do pull.** `GET /sync/pull?since=` usa um valor que o **servidor** devolveu no pull anterior, nunca o relógio do client. Como o passo 9 insere medicamentos pelo `psql`, `updated_at` precisa de `DEFAULT now()`, senão o pull não enxerga o insert manual.
 - **Gateway:** gerar o `X-Request-ID` quando não vier e repassar `X-Real-IP` / `X-Forwarded-For`.
 - **Conteúdo da ficha.** O `EncounterDetails` do proto tem hoje só paciente, início e profissional. A ficha (passo 16) precisa de sinais vitais, Glasgow, triagem e medicações: o proto cresce no E6, e o Adapter cresce junto.
 
 ---
 
-## 12. Mudanças propostas no README
+## 12. Mudanças no README (aplicadas)
 
-Não aplicadas (o README não foi editado por esta revisão).
+**Aplicadas** no README pela sessão principal em 2026-12-07 (decisão 9), exceto qualquer mudança no roteiro de testes, que não muda (decisão 5). Ficam aqui como registro do que mudou e por quê.
 
-**Seção "Padrões de projeto": substituir a tabela por:**
+**Seção "Padrões de projeto": a tabela passou a ser:**
 
 | Padrão | Onde | O que resolve |
 |---|---|---|
@@ -558,31 +599,32 @@ Não aplicadas (o README não foi editado por esta revisão).
 
 **Outros trechos:**
 
-| Onde no README | Proposta |
+| Onde no README | Texto novo |
 |---|---|
 | Estrutura do repositório, `apps/client/src/db/` | Comentário: "schema do Dexie (IndexedDB)". Acrescentar `data/  # Facade de dados para a tela`. |
 | Estrutura do repositório, `apps/client/src/sync/` | Comentário: "Observer (conectividade) e Command (fila de sincronização)". |
 | Estrutura do repositório, `services/document/app/pdf/` | Renomear para `report/` (geração da ficha), seguindo a convenção em inglês. |
 | `client`: "Fila de sincronização (Outbox)…" | "Fila de comandos de sincronização (tabela `outbox`) executada automaticamente quando a conexão volta." |
 | Nota da chave de simulação ("em modo offline, o Repository não chama a API…") | "O client sempre grava no banco local e enfileira um comando. A chave controla o sync: em modo offline nenhuma requisição sai; ao voltar online, os comandos da fila são executados." |
-| Sincronização offline, item 2 (Outbox) | "**Command:** toda gravação local gera, na mesma transação, um comando na fila `outbox` (`operation`, `entity`, `payload`, `createdAt`)." |
+| Sincronização offline, item 2 (Outbox) | "**Command:** toda gravação local gera, na mesma transação, um comando na fila `outbox` (`commandId`, `operation`, `entity`, `entityId`, `payload`, `createdAt`)." |
 | Sincronização offline, item 3 (Observer) | "…na transição offline → online, o sync executa a fila; um novo aviso durante o envio não inicia outro sync." |
 | Sincronização offline, item 4 (Strategy) | "…a estratégia padrão é last-write-wins sobre o horário de modificação, corrigido pelo desvio de relógio do dispositivo. Atendimentos são imutáveis depois de criados." |
 | Decisões de arquitetura 9 e 11 | Acrescentar os nomes "Database per Service" e "Idempotent Receiver". |
-| Roteiro de testes | Acrescentar o passo 14b de conflito (§3.4). |
 
 ---
 
-## 13. Questões em aberto
+## 13. Decisões
 
-A recomendação vem primeiro em cada uma.
+Respostas do usuário às questões em aberto, em 2026-12-07.
 
-1. **Caminho de escrita do client.** Sempre grava local e enfileira, com o sync saindo na hora se estiver online (*recomendado*, é o que torna a Facade o padrão certo)? Ou manter o caminho duplo do README, em que online chama a API direto?
-2. **Atendimento imutável?** O socorrista pode **editar** um atendimento salvo, ou só acrescentar registros (novos sinais vitais, nova medicação)? *Recomendado:* só acrescentar; aí o conflito só existe em dados de paciente.
-3. **Segunda estratégia.** `server-wins` (*recomendado*, a mais fácil de explicar) ou uma que junte as alergias dos dois lados?
-4. **Relógio do dispositivo.** Corrigir pelo `sentAt` do lote (*recomendado*) ou só documentar o risco?
-5. **Passo de conflito no roteiro (14b).** Acrescentar, com dois clients? Sem ele, a Strategy não aparece na apresentação.
-6. **Spring Security no `clinical`.** Filtros próprios (*recomendado*, mesma ordem dos outros serviços) ou Spring Security?
-7. **Campos extras no `OutboxEntry`.** Acrescentar `seq` (ordem garantida), `attempts` e `status` ao schema do scaffolding?
-8. **Validade do JWT offline.** Duração do token (ex.: 12 h, um turno) e se haverá refresh token.
-9. **Atualizar o README** com o §12 depois que as questões 1 a 3 forem respondidas?
+| # | Pergunta | Decisão |
+|---|---|---|
+| 1 | Caminho de escrita do client: sempre local + fila, ou caminho duplo? | Sempre grava local e enfileira; se estiver online, o sync sai na hora. A Facade fica (§7). |
+| 2 | O atendimento pode ser editado? | Não: atendimento, avaliações (sinais vitais, Glasgow) e medicações administradas só recebem `INSERT`; correção é um registro novo com `corrects_id` (Resolução CFM 1.638/2002). Conflito só em `patient` e `medical_record` (§3). |
+| 3 | Quais estratégias de conflito? | `last-write-wins` (padrão) e `server-wins`; `merge-allergies` como extra opcional, porque o last-write-wins pode apagar uma alergia (§3.1). |
+| 4 | Como tratar o relógio do dispositivo? | O servidor corrige o `modifiedAt` pelo desvio calculado com o `sentAt` do lote e guarda o horário original e o corrigido (§3.3). |
+| 5 | Acrescentar um passo de conflito ao roteiro? | Não: o roteiro não muda. A Strategy é demonstrada por testes automatizados, pela tabela `clinical.sync_conflict` e pela troca por variável de ambiente, fora do roteiro (§3.4). |
+| 6 | Spring Security no `clinical`? | Não: só filtros próprios (`OncePerRequestFilter`) (§4.3). |
+| 7 | Formato do `OutboxEntry`? | `seq` (`'++seq, status, entity'`), `commandId`, `operation`, `entity`, `entityId`, `payload`, `baseVersion?`, `createdAt`, `status` (`pending`/`sending`/`failed`), `attempts`, `lastError?`; no servidor, `clinical.processed_command (command_id PK)` (§6.2). |
+| 8 | Validade do JWT offline? | 12 h, sem refresh token; offline o client não valida o token; token vencido no sync pede novo login sem mexer na fila. Risco aceito (§11). |
+| 9 | Aplicar o §12 no README? | Sim, aplicado pela sessão principal, exceto mudanças no roteiro (§12). |

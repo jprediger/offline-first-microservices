@@ -132,8 +132,8 @@ offline-first-microservices/
 │       ├── requirements.txt
 │       └── app/
 │           ├── middleware/      # access log + validação JWT
-│           ├── grpc_client/     # cliente gRPC do clinical
-│           ├── pdf/
+│           ├── grpc_client/     # cliente gRPC do clinical (Adapter)
+│           ├── report/          # geração da ficha (PDF)
 │           └── mail/
 │
 ├── apps/                        # interfaces gráficas
@@ -143,8 +143,9 @@ offline-first-microservices/
 │   └── client/              # app do socorrista, roda local (fora do compose)
 │       ├── README.md
 │       └── src/
-│           ├── db/              # Repository + adaptadores do banco local
-│           ├── sync/            # Outbox + Observer do simulador de rede
+│           ├── db/              # schema do Dexie (IndexedDB)
+│           ├── data/            # Facade de dados para a tela
+│           ├── sync/            # Observer (conectividade) e Command (fila de sincronização)
 │           └── ui/
 │
 ├── packages/
@@ -238,10 +239,10 @@ São duas aplicações separadas, porque têm usuários, contextos e arquitetura
 - Download dos dados de apoio (medicamentos, pessoas, prontuários)
 - Registro de pessoa, prontuário e atendimento, online ou offline
 - Chave **"Simular conectividade (Online / Offline)"**
-- Fila de sincronização (Outbox) disparada automaticamente quando a conexão volta
+- Fila de comandos de sincronização (tabela `outbox`), executada automaticamente quando a conexão volta
 - Registro local dos logs de acesso, enviados via `POST /log` no sync
 
-> A chave de simulação é **lógica**: em modo offline, o Repository não chama a API, grava só no banco local e enfileira a operação na Outbox. Como extra, a perda de rede real (eventos `online`/`offline` do navegador) também é tratada.
+> O client **sempre** grava no banco local e enfileira um comando. A chave de simulação é **lógica** e controla o sync: em modo offline nenhuma requisição sai; online, o comando é executado na hora; ao voltar para online, os comandos da fila são executados. Como extra, a perda de rede real (eventos `online`/`offline` do navegador) também é tratada.
 
 ### `admin`
 
@@ -277,6 +278,8 @@ service ClinicalService {
 - **Cada serviço valida o token sozinho**, com a mesma chave (`JWT_SECRET`), sem consultar o `auth` a cada requisição. Isso evita que o Auth vire um gargalo ou um ponto único de falha.
 - Todas as rotas exigem token, com exceção de `POST /auth/login`.
 - Nas chamadas gRPC, o token vai nos metadata (`authorization: Bearer ...`) e é validado por um interceptor.
+- No `clinical`, a validação usa filtros próprios (`OncePerRequestFilter`), sem Spring Security, na mesma ordem dos outros serviços.
+- **Validade:** 12 h (um turno, `JWT_TTL_HOURS`), sem refresh token. Offline, o client não valida o token: guarda o perfil do profissional e só usa o token no sync. Se ele tiver vencido, o client pede login de novo **sem mexer na fila**. Risco aceito: um dispositivo perdido fica com um token válido por até 12 h.
 
 ---
 
@@ -326,7 +329,7 @@ Como os logs são unificados:
 | Schema | Dono | Conteúdo |
 |---|---|---|
 | `auth` | auth | profissionais, credenciais |
-| `clinical` | clinical | pessoas, prontuários, atendimentos, medicamentos, sinais vitais |
+| `clinical` | clinical | pessoas, prontuários, atendimentos, avaliações (sinais vitais e Glasgow), medicações administradas, medicamentos, controle do sync |
 | `audit` | compartilhado (só inserção) | `access_log` |
 
 **Cliente:** banco local embarcado no navegador (**IndexedDB**, acessado via **Dexie.js**), com as mesmas entidades clínicas e mais a tabela `outbox`. Um *service worker* mantém a interface em cache, então o app abre mesmo sem conexão.
@@ -337,11 +340,12 @@ A modelagem completa fica em `docs/modelagem-db.md`.
 
 ## Sincronização offline
 
-1. **IDs gerados no cliente:** todo registro criado no dispositivo recebe um **UUID**. No servidor, o `POST /sync/push` faz *upsert* por esse UUID, então reenviar o mesmo lote **não duplica** os dados (**idempotência**).
-2. **Outbox:** toda gravação local também gera uma entrada na fila `outbox` (operação, entidade, payload, data e hora).
-3. **Observer:** a interface e o motor de sync observam o estado da conectividade. Na transição offline → online, a Outbox é processada automaticamente.
-4. **Resolução de conflitos (Strategy):** se o mesmo registro foi alterado no servidor e no cliente, a estratégia configurada decide. A estratégia padrão é *last-write-wins*, priorizando o registro com o carimbo de data/hora mais recente feito pelo profissional.
-5. **Pull:** o `GET /sync/pull` traz para o cliente os dados de apoio novos ou alterados (por exemplo, medicamentos inseridos no banco).
+1. **IDs gerados no cliente:** todo registro criado no dispositivo recebe um **UUID**, e todo comando da fila tem um `commandId`. O `POST /sync/push` registra cada `commandId` processado (`clinical.processed_command`) e faz *upsert* pelo UUID do registro, então reenviar o mesmo lote **não duplica** os dados (**idempotência**).
+2. **Command:** toda gravação local gera, na mesma transação, um comando na fila `outbox` (`seq`, `commandId`, `operation`, `entity`, `entityId`, `payload`, `baseVersion`, `createdAt`, `status`, `attempts`). O `seq` garante a ordem pessoa → prontuário → atendimento.
+3. **Observer:** a interface e o motor de sync observam o estado da conectividade. Na transição offline → online, o sync executa a fila; um novo aviso durante o envio não inicia outro sync.
+4. **Atendimento imutável:** o atendimento, as avaliações (sinais vitais, Glasgow) e as medicações administradas só recebem inserção. Uma correção é um registro novo que aponta para o anterior (`corrects_id`), como se faz em prontuário (Resolução CFM 1.638/2002). Por isso, conflito só existe em **pessoa** e **prontuário**.
+5. **Resolução de conflitos (Strategy):** cada pessoa e prontuário tem uma `version` controlada pelo servidor. Se a `baseVersion` enviada pelo client já não é a atual, a estratégia configurada decide: *last-write-wins* (padrão, sobre o horário de modificação corrigido pelo desvio de relógio do dispositivo) ou *server-wins*. Cada conflito fica registrado em `clinical.sync_conflict`.
+6. **Pull:** o `GET /sync/pull` traz para o cliente os dados novos ou alterados desde a última sincronização (por exemplo, medicamentos inseridos direto no banco).
 
 ---
 
@@ -443,9 +447,9 @@ O detalhamento de cada passo fica em `docs/roteiro-testes.md`.
 | 6 | **REST externo + gRPC interno** | O REST atende aos GUIs e ao Postman. O gRPC dá um contrato fortemente tipado entre linguagens na chamada Document → Clinical. |
 | 7 | **JWT validado localmente em cada serviço** | Sem dependência síncrona do Auth em cada requisição. |
 | 8 | **Middleware de log em cada serviço + tabela única de auditoria** | Exigência do enunciado. O contrato único e o `request_id` permitem rastrear uma operação de ponta a ponta. |
-| 9 | **Um PostgreSQL com um schema por serviço** | Isolamento lógico dos dados sem o custo operacional de vários bancos. |
+| 9 | **Um PostgreSQL com um schema por serviço** (*Database per Service* lógico) | Isolamento lógico dos dados sem o custo operacional de vários bancos. |
 | 10 | **Admin e cliente como aplicações separadas** | Usuários e arquiteturas opostos (online × offline-first), menor privilégio no dispositivo de campo, e a separação deixa clara a prova do sync (passos 13 e 15). |
-| 11 | **UUID gerado no cliente + upsert** | Idempotência do sync: reenviar não duplica. |
+| 11 | **UUID gerado no cliente + upsert + registro do `commandId`** (*Idempotent Receiver*) | Idempotência do sync: reenviar não duplica. |
 | 12 | **Mailpit no ambiente de desenvolvimento** | Demonstra o envio de e-mail sem depender de um provedor externo. |
 | 13 | **Cliente como PWA (React + Dexie/IndexedDB)** | Menor risco técnico na apresentação (roda no navegador do notebook ou do celular), funciona offline via service worker, pode ser instalado como app e reaproveita a stack e o código do `admin` (React + TypeScript, `packages/shared`). |
 
