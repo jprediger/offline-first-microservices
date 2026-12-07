@@ -164,7 +164,8 @@ function ConnectivityControl({ monitor, connectivity }: { monitor: ConnectivityM
           setSimulated(checked);
         }}
       />
-      <Label htmlFor="simulated-online" className="sr-only text-xs font-normal xl:not-sr-only">
+      {/* Visível de sm para cima: o enunciado pede a chave nomeada no roteiro em sala (projetor ou zoom do SO). */}
+      <Label htmlFor="simulated-online" className="sr-only text-xs font-normal sm:not-sr-only">
         Simular conectividade
       </Label>
     </div>
