@@ -1,21 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { HttpError, clearSession, loadSession, login, type Session } from '@medicalfield/shared';
-import { AuditPage, EncountersPage, MedicalRecordsPage, MedicationsPage, ProfessionalsPage } from './pages.tsx';
+import { useEffect, useState } from 'react';
+import { ClipboardListIcon, FileHeartIcon, PillIcon, ShieldCheckIcon, UsersIcon } from 'lucide-react';
+import { HttpError, clearSession, loadSession, type Session } from '@medicalfield/shared';
+import { AppShell, LoginScreen, Toaster, type NavGroup } from '@medicalfield/ui';
+import { AuditPage, EncountersPage, MedicalRecordsPage, MedicationsPage, ProfessionalsPage, type PageProps } from './pages.tsx';
 
 // Rotas de UI do portal ficam sob /dashboard/... para não colidir com as rotas da API no gateway.
 const PAGES = [
-  { path: '/dashboard/atendimentos', label: 'Atendimentos', Page: EncountersPage },
-  { path: '/dashboard/prontuarios', label: 'Prontuários', Page: MedicalRecordsPage },
-  { path: '/dashboard/medicamentos', label: 'Medicamentos', Page: MedicationsPage },
-  { path: '/dashboard/profissionais', label: 'Profissionais', Page: ProfessionalsPage },
-  { path: '/dashboard/auditoria', label: 'Auditoria', Page: AuditPage },
-];
+  { id: 'atendimentos', label: 'Atendimentos', icon: ClipboardListIcon, group: 'Clínico', Page: EncountersPage },
+  { id: 'prontuarios', label: 'Prontuários', icon: FileHeartIcon, group: 'Clínico', Page: MedicalRecordsPage },
+  { id: 'medicamentos', label: 'Medicamentos', icon: PillIcon, group: 'Clínico', Page: MedicationsPage },
+  { id: 'profissionais', label: 'Profissionais', icon: UsersIcon, group: 'Administração', Page: ProfessionalsPage },
+  { id: 'auditoria', label: 'Auditoria', icon: ShieldCheckIcon, group: 'Administração', Page: AuditPage },
+].map((p) => ({ ...p, path: `/dashboard/${p.id}` }));
 
-export interface PageProps {
-  token: string;
-  /** Repassa o erro da API: 401 encerra a sessão; o resto vira mensagem na tela. */
-  onError: (err: unknown) => string;
-}
+const NAV: NavGroup[] = ['Clínico', 'Administração'].map((label) => ({
+  label,
+  items: PAGES.filter((p) => p.group === label).map(({ id, label, icon, path }) => ({ id, label, icon, href: path })),
+}));
 
 /** Roteador mínimo: o caminho vem do location e muda por history.pushState. */
 function usePath(): [string, (path: string) => void] {
@@ -41,14 +42,21 @@ export function App() {
     if (session && !page) history.replaceState(null, '', PAGES[0].path);
   }, [session, page]);
 
-  if (!session) return <LoginScreen onLogin={setSession} />;
+  if (!session) {
+    return (
+      <>
+        <LoginScreen appName="MedicalField" appSubtitle="Portal de gestão" onLogin={setSession} />
+        <Toaster />
+      </>
+    );
+  }
 
-  const { Page } = page ?? PAGES[0];
+  const current = page ?? PAGES[0];
   const logout = () => {
     clearSession();
     setSession(null);
   };
-  const onError = (err: unknown) => {
+  const onError: PageProps['onError'] = (err) => {
     if (err instanceof HttpError && err.status === 401) {
       logout();
       return 'Sessão expirada.';
@@ -57,74 +65,19 @@ export function App() {
   };
 
   return (
-    <main style={styles.main}>
-      <header style={styles.header}>
-        <h1 style={{ margin: 0 }}>MedicalField · Portal</h1>
-        <span>
-          {session.professional.name} ({session.professional.registration}){' '}
-          <button onClick={logout}>Sair</button>
-        </span>
-      </header>
-      <nav style={styles.nav}>
-        {PAGES.map((p) => (
-          <a
-            key={p.path}
-            href={p.path}
-            style={{ fontWeight: (page ?? PAGES[0]) === p ? 'bold' : 'normal' }}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate(p.path);
-            }}
-          >
-            {p.label}
-          </a>
-        ))}
-      </nav>
-      <Page key={path} token={session.token} onError={onError} />
-    </main>
+    <>
+      <AppShell
+        appName="MedicalField"
+        appSubtitle="Portal de gestão"
+        nav={NAV}
+        activeId={current.id}
+        onNavigate={(id) => navigate(`/dashboard/${id}`)}
+        user={session.professional}
+        onLogout={logout}
+      >
+        <current.Page key={current.id} token={session.token} onError={onError} />
+      </AppShell>
+      <Toaster />
+    </>
   );
 }
-
-function LoginScreen({ onLogin }: { onLogin: (s: Session) => void }) {
-  const [registration, setRegistration] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setError('');
-    try {
-      onLogin(await login(registration.trim(), password));
-    } catch (err) {
-      if (!(err instanceof HttpError)) setError('Sem conexão com o servidor.');
-      else setError(err.status === 401 ? 'Registro ou senha inválidos.' : err.message);
-    }
-  }
-
-  return (
-    <main style={styles.main}>
-      <h1>MedicalField · Portal</h1>
-      <form onSubmit={submit} style={{ display: 'grid', gap: '0.75rem', maxWidth: 320 }}>
-        <label>
-          Registro (CRM, COREN ou socorrista)
-          <input value={registration} onChange={(e) => setRegistration(e.target.value)} required style={styles.input} />
-        </label>
-        <label>
-          Senha
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required style={styles.input} />
-        </label>
-        {error && <p style={{ color: '#b91c1c' }}>{error}</p>}
-        <button type="submit">Entrar</button>
-      </form>
-    </main>
-  );
-}
-
-export const styles = {
-  main: { fontFamily: 'system-ui, sans-serif', padding: '1.5rem 2rem' },
-  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  nav: { display: 'flex', gap: '1.25rem', margin: '1rem 0 1.5rem' },
-  input: { display: 'block', width: '100%' },
-  table: { borderCollapse: 'collapse', width: '100%', fontSize: 14 },
-  cell: { borderBottom: '1px solid #e5e7eb', padding: '0.4rem 0.5rem', textAlign: 'left', verticalAlign: 'top' },
-} satisfies Record<string, React.CSSProperties>;

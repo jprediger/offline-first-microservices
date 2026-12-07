@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import tailwindcss from '@tailwindcss/vite';
 
 // O client roda fora da VM. Para não reintroduzir CORS, o navegador só fala com a
 // própria origem (localhost) e o servidor do Vite repassa as rotas da API ao gateway.
@@ -16,6 +17,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       react(),
+      tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
         manifest: {
@@ -27,7 +29,9 @@ export default defineConfig(({ mode }) => {
           background_color: '#ffffff',
         },
         workbox: {
-          // Só o app shell vai para o cache. Os dados offline ficam no IndexedDB (Dexie).
+          // Só o app shell vai para o cache (com a fonte, senão offline ela cai para a do sistema).
+          // Os dados offline ficam no IndexedDB (Dexie).
+          globPatterns: ['**/*.{js,css,html,woff2}'],
           navigateFallbackDenylist: [/^\/(health|auth|profissional|medicamento|pessoa|prontuario|atendimento|ficha|log)(\/|$)/],
         },
       }),

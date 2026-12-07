@@ -88,8 +88,9 @@ Princípios:
 | `clinical` | **Java 21 / Spring Boot** (Spring MVC, JDBC com `JdbcClient`, java-jwt) | Domínio clínico e sincronização |
 | `document` | **Python / FastAPI** (ReportLab, httpx, smtplib) | Ficha de atendimento em PDF, e-mail, logs offline |
 | `gateway` | **Nginx** | API Gateway / proxy reverso |
-| `admin` | **React + TypeScript** | Portal administrativo (web) |
+| `admin` | **React + TypeScript + Vite** | Portal administrativo (web) |
 | `client` | **PWA: React + TypeScript + Vite** (vite-plugin-pwa / Workbox) | Aplicação do socorrista, offline-first |
+| Interface (`packages/ui`) | **Tailwind CSS v4 + shadcn/ui** (Radix, lucide-react) | Design system e layout ERP compartilhados pelos dois apps |
 | Banco central | **PostgreSQL 16** | Prontuários, atendimentos, auditoria |
 | Banco local | **IndexedDB** via **Dexie.js** | Gravação offline no cliente |
 | E-mail (dev) | **Mailpit** | Captura dos e-mails enviados, com interface web |
@@ -151,7 +152,8 @@ offline-first-microservices/
 │           └── ui/
 │
 ├── packages/
-│   └── shared/                  # tipos TS, cliente HTTP, validações, auth
+│   ├── shared/                  # tipos TS, cliente HTTP, validações, auth
+│   └── ui/                      # design system: shadcn/ui, tema, layout ERP (sidebar, cabeçalho)
 │
 ├── gateway/
 │   ├── nginx.conf
@@ -233,6 +235,8 @@ São duas aplicações separadas, porque têm usuários, contextos e arquitetura
 | Banco | Local, embarcado | Nenhum (consome a API) |
 | Escrita | Intensa (atendimentos) | Praticamente só leitura |
 | No Docker Compose? | Não | Sim |
+
+Os dois usam o mesmo design system, o pacote [`packages/ui`](packages/ui/README.md) (Tailwind CSS v4 + shadcn/ui): layout ERP com sidebar recolhível (vira gaveta no celular), cabeçalho com a trilha da tela e o menu do usuário, tema claro ou escuro, e a mesma tela de login. O pacote também guarda os rótulos em português dos valores da API (triagem, vias, papéis).
 
 ### `client`
 
@@ -338,11 +342,12 @@ A modelagem completa fica em `docs/modelagem-db.md`.
 A sincronização fica **no client**. O backend não tem rota de sync: o client reenvia, na ordem, as mesmas requisições que faria online, para as rotas REST que já existem.
 
 1. **IDs gerados no cliente:** todo registro criado no dispositivo recebe um **UUID**, enviado no `id` de `POST /pessoa`, `/prontuario` e `/atendimento`. Se a requisição chegou mas a resposta se perdeu, o reenvio responde **409** (id já existe), e o client trata como "já foi". Reenviar a fila **não duplica** os dados (**idempotência**).
-2. **Command:** toda gravação local gera, na mesma transação, um comando na fila `outbox` (`seq`, `operation`, `entity`, `entityId`, `payload`, `createdAt`, `status`, `attempts`). O `seq` garante a ordem pessoa → prontuário → atendimento.
-3. **Observer:** a interface e o motor de sync observam o estado da conectividade. Na transição offline → online, o sync executa a fila; um novo aviso durante o envio não inicia outro sync.
-4. **Só inserção, sem conflito:** a API só cria registros (como pede o enunciado). O atendimento, as avaliações (sinais vitais, Glasgow) e as medicações administradas são imutáveis: uma correção é um registro novo que aponta para o anterior (`corrects_id`), como se faz em prontuário (Resolução CFM 1.638/2002). Sem alteração, não há conflito para resolver.
-5. **Desfecho por resposta:** 2xx ou 409 tira o comando da fila; 4xx de validação marca como falho (não trava a fila); erro de rede ou 5xx mantém para a próxima tentativa; 401 pede login de novo sem mexer na fila.
-6. **Dados de apoio:** no sync, o client baixa `GET /medicamento`, `GET /prontuario` e `GET /atendimento` (por exemplo, medicamentos inseridos direto no banco).
+2. **Validação antes de gravar:** a fachada do client valida com as mesmas regras do `clinical` (`packages/shared/src/validation.ts`, espelho de `domain/New*.java`) e recusa o registro, com o erro no campo, antes de gravar. No sync, um 4xx de validação ficaria escondido na fila; assim ele não chega a entrar. Mudou uma regra no `clinical`? Mude a validação do shared junto.
+3. **Command:** toda gravação local gera, na mesma transação, um comando na fila `outbox` (`seq`, `operation`, `entity`, `entityId`, `payload`, `createdAt`, `status`, `attempts`). O `seq` garante a ordem pessoa → prontuário → atendimento.
+4. **Observer:** a interface e o motor de sync observam o estado da conectividade. Na transição offline → online, o sync executa a fila; um novo aviso durante o envio não inicia outro sync.
+5. **Só inserção, sem conflito:** a API só cria registros (como pede o enunciado). O atendimento, as avaliações (sinais vitais, Glasgow) e as medicações administradas são imutáveis: uma correção é um registro novo que aponta para o anterior (`corrects_id`), como se faz em prontuário (Resolução CFM 1.638/2002). Sem alteração, não há conflito para resolver.
+6. **Desfecho por resposta:** 2xx ou 409 tira o comando da fila; 4xx de validação (só se as regras divergirem) marca como falho (não trava a fila); erro de rede ou 5xx mantém para a próxima tentativa; 401 pede login de novo sem mexer na fila.
+7. **Dados de apoio:** no sync, o client baixa `GET /medicamento`, `GET /prontuario` e `GET /atendimento` (por exemplo, medicamentos inseridos direto no banco).
 
 ---
 

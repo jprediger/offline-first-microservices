@@ -63,6 +63,7 @@ O cliente HTTP, as rotas da API, os tipos e a sessão (token no `localStorage`) 
 
 - **Login** precisa de rede uma vez; o token fica no `localStorage`, então recarregar a página offline abre o app direto (até o token vencer, 12 h por padrão).
 - **Gravação:** toda tela grava no IndexedDB e enfileira o `POST` na `outbox`. Online, o sync sai na hora; offline, espera.
+- **Validação:** antes de gravar, a fachada aplica as regras do servidor (`validation.ts` do shared). Dado inválido não entra na fila: a tela mostra o erro no campo.
 - **Sync** (na volta para online, ao gravar, ou em "Sincronizar agora"): reenvia a fila em ordem com o UUID do client (2xx ou 409 = feito; outro 4xx = falho, segue; rede ou 5xx = para e tenta depois; 401 = pede login, fila intacta), baixa `GET /medicamento`, `/prontuario` e `/atendimento` e envia os logs locais em `POST /log`.
 - **"Simular conectividade"** desmarcada força o modo offline: nenhuma requisição sai, e um envio em andamento é abortado.
 

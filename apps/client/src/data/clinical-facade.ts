@@ -1,12 +1,18 @@
 import {
+  ValidationError,
   uuid,
+  validateEncounter,
+  validateMedicalRecord,
+  validatePatient,
   type Encounter,
+  type EncounterDraft,
+  type FieldErrors,
   type MedicalRecord,
-  type NewAssessment,
+  type MedicalRecordDraft,
   type NewEncounter,
   type NewMedicalRecord,
-  type NewMedicationAdministration,
   type NewPatient,
+  type PatientDraft,
 } from '@medicalfield/shared';
 import { db, type OutboxEntry } from '../db/database.ts';
 
@@ -14,28 +20,33 @@ import { db, type OutboxEntry } from '../db/database.ts';
 // Toda gravação é local + comando na outbox, na MESMA transação do Dexie, e depois um
 // pedido de sync. Quem decide se há rede é o SyncEngine: online o registro sai na hora,
 // offline espera na fila.
+// Antes de gravar, valida com as regras do servidor (packages/shared/src/validation.ts):
+// um registro que o servidor negaria nunca entra na fila; a tela mostra o erro na hora.
 
-export type NewPatientInput = Omit<NewPatient, 'id'>;
-export type NewMedicalRecordInput = Omit<NewMedicalRecord, 'id'>;
-export type NewEncounterInput = Omit<NewEncounter, 'id' | 'recorded_at' | 'assessments' | 'medication_administrations'> & {
-  assessments: Omit<NewAssessment, 'id'>[];
-  medication_administrations: Omit<NewMedicationAdministration, 'id' | 'medication_name'>[];
-};
+export type NewPatientInput = PatientDraft;
+export type NewMedicalRecordInput = MedicalRecordDraft;
+export type NewEncounterInput = EncounterDraft;
 
 interface SyncRequester {
   requestSync(): unknown;
+}
+
+function ensureValid(errors: FieldErrors): void {
+  if (Object.keys(errors).length > 0) throw new ValidationError(errors);
 }
 
 export class ClinicalFacade {
   constructor(private readonly sync: SyncRequester) {}
 
   async createPatient(input: NewPatientInput): Promise<NewPatient> {
+    ensureValid(validatePatient(input));
     const patient: NewPatient = { ...input, id: uuid() };
     await this.saveAndEnqueue('patient', patient.id, patient, () => db.patients.add(patient));
     return patient;
   }
 
   async createMedicalRecord(input: NewMedicalRecordInput): Promise<NewMedicalRecord> {
+    ensureValid(validateMedicalRecord(input));
     const record: NewMedicalRecord = { ...input, id: uuid() };
     const patient = await db.patients.get(record.patient_id);
     const local: MedicalRecord = {
@@ -47,6 +58,7 @@ export class ClinicalFacade {
   }
 
   async createEncounter(input: NewEncounterInput): Promise<NewEncounter> {
+    ensureValid(validateEncounter(input));
     const encounter: NewEncounter = {
       ...input,
       id: uuid(),

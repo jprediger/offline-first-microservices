@@ -50,7 +50,7 @@ A parte que passa pela API também está automatizada na pasta *Roteiro (backend
 | 14 | Cliente | **Marcar** *Simular conectividade* (volta para **● Online**) | O sync sai sozinho: **Pendentes: 0** e "Nada pendente: tudo foi enviado ao servidor." |
 | 15 | Portal | **Prontuários** e **Atendimentos** → **Atualizar** | "Ana Offline" **aparece** nas duas listas |
 | 16 | Portal | Em **Atendimentos**, no "Teste offline", clicar em **PDF** | O navegador baixa `ficha-<id>.pdf` com o atendimento, o paciente e o prontuário |
-| 17 | Portal / Mailpit | No mesmo atendimento, clicar em **E-mail**, deixar em branco (vai para o e-mail do paciente) e confirmar. Depois abrir `http://<ip-da-vm>:8025` | Portal: "Ficha enviada para ana@example.com."; no Mailpit, o e-mail "Ficha de atendimento" com o PDF em anexo |
+| 17 | Portal / Mailpit | No mesmo atendimento, clicar em **E-mail**, deixar o destinatário em branco (vai para o e-mail do paciente) e clicar em **Enviar**. Depois abrir `http://<ip-da-vm>:8025` | Portal: "Ficha enviada para ana@example.com."; no Mailpit, o e-mail "Ficha de atendimento" com o PDF em anexo |
 
 Comando do passo 9 (na pasta do projeto, na VM):
 
@@ -73,7 +73,6 @@ Saia com `\q`. A coluna `default_route` aceita `intravenous`, `intramuscular`, `
 - **Client mostra tela ou comportamento antigo depois de um novo build:** o service worker ainda serve a versão anterior. Recarregue a página duas vezes ou, no DevTools, *Application → Storage → Clear site data* (isso também apaga o banco local e a fila; faça antes da demo, nunca com itens pendentes).
 - **Client com dados de outra execução** (pessoas que não existem mais no servidor, depois de `docker compose down -v`): limpe os dados do site como acima e faça login de novo.
 - **Login no client falha com erro de rede:** confira o `API_BASE_URL` do `preview` e se `http://<ip-da-vm>/health/auth` abre no notebook (firewall da VM, porta 80).
-- **Botão E-mail não faz nada:** o portal pergunta o destinatário numa caixa do navegador; se ela foi bloqueada, permita pop-ups/diálogos para o site.
-- **E-mail não chega no Mailpit:** `docker compose logs document mailpit`; o paciente precisa ter e-mail, ou informe um destinatário na caixa.
-- **Atendimento falha na fila (Situação *falhou*):** a coluna *Erro* traz a mensagem do servidor (validação). Corrija e registre de novo; o item falho não trava a fila.
+- **E-mail não chega no Mailpit:** `docker compose logs document mailpit`; o paciente precisa ter e-mail, ou informe um destinatário no diálogo de envio.
+- **Atendimento falha na fila (Situação *falhou*):** o client já recusa, antes de gravar, os dados que o servidor negaria (o erro aparece no campo). Se ainda assim um item falhar, as regras do `clinical` e de `packages/shared/src/validation.ts` divergiram: a coluna *Erro* traz a mensagem do servidor. Corrija e registre de novo; o item falho não trava a fila.
 - **Banco "sujo" para a demo:** `docker compose down -v && docker compose up -d --build` recria o banco só com o seed.
