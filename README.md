@@ -99,6 +99,8 @@ Princípios:
 
 Monorepo com o backend em `services/`, as interfaces em `apps/` e o código compartilhado em `packages/`.
 
+> **Convenção de idioma:** o código (identificadores, campos, classes, arquivos, valores de enum, campos do JSON e do proto) é sempre em **inglês**. Comentários, documentação e textos exibidos na interface ficam em **português**. As rotas da API seguem os nomes do enunciado (`/pessoa`, `/prontuario`, `/atendimento`...), e as rotas extras usam o mesmo padrão (`/profissional`, `/ficha`, `/sync`).
+
 ```
 offline-first-microservices/
 ├── docker-compose.yml
@@ -164,6 +166,9 @@ offline-first-microservices/
     ├── arquitetura.png
     ├── api/                     # OpenAPI de cada serviço
     ├── postman_collection.json
+    ├── entregaveis.md           # roadmap E0–E10
+    ├── padroes-de-projeto.md    # plano dos padrões (GoF)
+    ├── padroes-implementados.md # estado real dos padrões no código
     ├── log-contract.md
     ├── modelagem-db.md
     └── roteiro-testes.md
@@ -206,8 +211,8 @@ Gera a ficha de atendimento, envia por e-mail e recebe os logs gerados offline.
 
 | Método | Rota | Autenticada | Ação |
 |---|---|---|---|
-| GET | `/ficha/{atendimentoId}/pdf` | Sim | Gera e baixa a ficha de atendimento em PDF |
-| POST | `/ficha/{atendimentoId}/email` | Sim | Envia a ficha em anexo por e-mail (paciente ou familiar) |
+| GET | `/ficha/{id}/pdf` | Sim | Gera e baixa a ficha do atendimento `{id}` em PDF |
+| POST | `/ficha/{id}/email` | Sim | Envia a ficha em anexo por e-mail (paciente ou familiar) |
 | POST | `/log` | Sim | Recebe os logs de acesso registrados offline no cliente |
 
 > A documentação completa das rotas (OpenAPI) fica em `docs/api/`, e a coleção do Postman em `docs/postman_collection.json`.
@@ -292,14 +297,14 @@ Atende ao requisito de rastreabilidade (LGPD e regulamentações de saúde).
 ```json
 {
   "timestamp": "2026-11-29T17:00:00.000Z",
-  "servico": "clinical",
-  "origem": "server",
+  "service": "clinical",
+  "source": "server",
   "ip": "10.0.0.15",
-  "profissional_id": "CRM12345",
-  "metodo": "POST",
-  "rota": "/atendimento",
+  "professional_id": "CRM12345",
+  "method": "POST",
+  "route": "/atendimento",
   "status": 201,
-  "tempo_ms": 42,
+  "duration_ms": 42,
   "request_id": "6f1c2c1e-..."
 }
 ```
@@ -308,8 +313,8 @@ Como os logs são unificados:
 
 1. **Destino único:** todos os serviços gravam na tabela `audit.access_log` do PostgreSQL.
 2. **Correlação:** o header `X-Request-ID` é lido ou gerado pelo middleware e repassado nas chamadas entre serviços, inclusive nos metadata gRPC.
-3. **Logs do cliente offline:** são guardados no banco local e enviados via `POST /log`. Entram na mesma tabela com `origem = "client"`.
-4. **Requisições não autenticadas também são registradas** (por exemplo, 401 com `profissional_id = null`).
+3. **Logs do cliente offline:** são guardados no banco local e enviados via `POST /log`. Entram na mesma tabela com `source = "client"`.
+4. **Requisições não autenticadas também são registradas** (por exemplo, 401 com `professional_id = null`).
 5. **Extra:** cada serviço também imprime o log em JSON no stdout, para acompanhar ao vivo com `docker compose logs -f`.
 
 ---
@@ -342,14 +347,21 @@ A modelagem completa fica em `docs/modelagem-db.md`.
 
 ## Padrões de projeto
 
-| Padrão | Onde |
-|---|---|
-| **Repository** | `apps/client/src/db` (banco local × API remota) e camada de dados dos serviços |
-| **Strategy** | `services/clinical/.../sync/strategy`: algoritmos de resolução de conflitos |
-| **Observer** | `apps/client/src/sync`: estado da rede dispara a Outbox |
-| **Outbox** | Fila local de operações pendentes de sincronização |
-| **API Gateway** | `gateway/`: ponto de entrada único |
-| **Chain of Responsibility / Middleware** | Pipeline de access log + autenticação em cada serviço |
+Seis padrões do catálogo GoF ([Refactoring.Guru](https://refactoring.guru/design-patterns/catalog)):
+
+| Padrão | Onde | O que resolve |
+|---|---|---|
+| **Chain of Responsibility** | `middleware/` (Go, Python), `filter/` (Java) | Etapas access log → JWT → rota em cada serviço, e qualquer etapa pode barrar a requisição |
+| **Strategy** | `services/clinical/.../sync/strategy` | Regra de resolução de conflitos trocável por configuração |
+| **Adapter** | `services/document/app/grpc_client` | Traduz o gRPC para o formato que o gerador de PDF usa |
+| **Observer** | `apps/client/src/sync` | A mudança de conexão avisa a tela e dispara o sync |
+| **Command** | `apps/client/src/sync/commands` | Cada operação offline vira um objeto na fila (tabela `outbox`), executado no sync |
+| **Facade** | `apps/client/src/data` | A tela chama um método só, e o banco local, a fila e o sync ficam escondidos |
+
+- **Plano e justificativas:** [docs/padroes-de-projeto.md](docs/padroes-de-projeto.md)
+- **Estado da implementação**, atualizado a cada entregável: [docs/padroes-implementados.md](docs/padroes-implementados.md)
+
+API Gateway, Database per Service e Idempotent Receiver são padrões de arquitetura (fora do catálogo) e aparecem nas [Decisões de arquitetura](#decisões-de-arquitetura).
 
 ---
 
