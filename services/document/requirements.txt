@@ -1,0 +1,4 @@
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+# E6: grpcio, grpcio-tools, protobuf
+# E7: weasyprint (ou reportlab), psycopg[binary]
