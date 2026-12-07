@@ -1,0 +1,14 @@
+{
+  "name": "medicalfield",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:admin": "npm run dev -w @medicalfield/admin",
+    "dev:client": "npm run dev -w @medicalfield/client",
+    "build": "npm run build -w @medicalfield/admin -w @medicalfield/client",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}

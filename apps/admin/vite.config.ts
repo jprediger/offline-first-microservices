@@ -1,0 +1,17 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+// Em produção o admin é servido pelo gateway (mesma origem da API).
+// Em `npm run dev`, as chamadas são repassadas ao gateway local.
+const gateway = process.env.API_BASE_URL ?? 'http://localhost';
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    port: 5174,
+    proxy: {
+      '^/(health|auth|profissional|medicamento|pessoa|prontuario|atendimento|sync|ficha)(/|$)': gateway,
+      '^/log$': gateway,
+    },
+  },
+});
