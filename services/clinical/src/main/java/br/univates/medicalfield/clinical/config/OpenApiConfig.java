@@ -72,8 +72,9 @@ public class OpenApiConfig {
                         .addResponses("BadRequest", errorResponse("Corpo, JSON ou parâmetro inválido"))
                         .addResponses("Unauthorized", errorResponse("Token ausente, inválido ou expirado"))
                         .addResponses("NotFound", errorResponse("Recurso não encontrado"))
-                        .addResponses("Conflict", errorResponse("Recurso já existe (id, cpf ou cns repetido)"))
-                        .addResponses("Unprocessable", errorResponse("Referência inválida (pessoa, medicamento ou correção inexistente)")))
+                        .addResponses("Conflict", errorResponse("Já existe um registro com este id (reenvio idempotente: o client trata como concluído)"))
+                        .addResponses("Unprocessable", errorResponse("Referência inválida (pessoa, medicamento ou correção inexistente) "
+                                + "ou dado único de outro registro (cpf, cns, pessoa que já tem prontuário)")))
                 .addSecurityItem(new SecurityRequirement().addList(BEARER));
     }
 

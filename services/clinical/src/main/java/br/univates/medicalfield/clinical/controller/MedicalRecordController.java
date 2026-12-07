@@ -52,7 +52,8 @@ public class MedicalRecordController {
 
     @Operation(summary = "Cria o prontuário de uma pessoa", description = """
             O id é opcional: o client offline manda o UUID que gerou; sem id, o servidor gera. \
-            Responde 409 se a pessoa já tem prontuário.""")
+            Responde 409 só se já existe um prontuário com este id (reenvio); 422 se a pessoa não existe \
+            ou já tem outro prontuário.""")
     @ApiResponse(responseCode = "400", ref = OpenApiConfig.BAD_REQUEST)
     @ApiResponse(responseCode = "409", ref = OpenApiConfig.CONFLICT)
     @ApiResponse(responseCode = "422", ref = OpenApiConfig.UNPROCESSABLE)

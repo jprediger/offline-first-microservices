@@ -47,15 +47,17 @@ public class MedicalRecordService {
         if (!errors.isEmpty()) {
             throw new ValidationException(errors);
         }
+        // 409 só para o mesmo id (reenvio do client offline, que o trata como concluído).
+        // Outro prontuário para a mesma pessoa é 422: este não foi criado, e o client precisa saber.
+        UUID id = req.id() != null ? req.id() : UUID.randomUUID();
+        if (req.id() != null && records.exists(id)) {
+            throw new ConflictException("medical record already exists");
+        }
         if (!patients.exists(req.patientId())) {
             throw new UnprocessableException("patient not found: " + req.patientId());
         }
         if (records.existsForPatient(req.patientId())) {
-            throw new ConflictException("patient already has a medical record");
-        }
-        UUID id = req.id() != null ? req.id() : UUID.randomUUID();
-        if (req.id() != null && records.exists(id)) {
-            throw new ConflictException("medical record already exists");
+            throw new UnprocessableException("patient already has a medical record");
         }
         OffsetDateTime now = OffsetDateTime.now(clock);
         records.insert(new MedicalRecord(id, req.patientId(), req.bloodType(), req.allergies(), req.comorbidities(),

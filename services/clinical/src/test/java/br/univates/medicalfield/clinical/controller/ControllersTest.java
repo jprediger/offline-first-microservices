@@ -157,10 +157,10 @@ class ControllersTest {
 
     @Test
     void conflictAndUnprocessable() throws Exception {
-        when(records.create(any(), any())).thenThrow(new ConflictException("patient already has a medical record"));
+        when(records.create(any(), any())).thenThrow(new ConflictException("medical record already exists"));
         mvc.perform(authed(post("/prontuario")).content("{}"))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error").value("patient already has a medical record"));
+                .andExpect(jsonPath("$.error").value("medical record already exists"));
 
         when(encounters.create(any(), any())).thenThrow(new UnprocessableException("patient not found"));
         mvc.perform(authed(post("/atendimento")).content("{}"))
@@ -169,11 +169,21 @@ class ControllersTest {
     }
 
     @Test
-    void duplicateKeyFromDatabaseIs409() throws Exception {
-        when(patients.create(any(), any())).thenThrow(new DuplicateKeyException("uk_patient_cpf detail with cpf"));
+    void duplicatePrimaryKeyFromDatabaseIs409() throws Exception {
+        when(patients.create(any(), any())).thenThrow(new DuplicateKeyException(
+                "duplicate key value violates unique constraint \"patient_pkey\""));
         mvc.perform(authed(post("/pessoa")).content("{}"))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error").value("resource already exists (duplicated id, cpf or cns)"));
+                .andExpect(jsonPath("$.error").value("resource already exists"));
+    }
+
+    @Test
+    void duplicateCpfFromDatabaseIs422WithoutLeakingDetails() throws Exception {
+        when(patients.create(any(), any())).thenThrow(new DuplicateKeyException(
+                "duplicate key value violates unique constraint \"patient_cpf_key\" detail with cpf"));
+        mvc.perform(authed(post("/pessoa")).content("{}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("duplicated unique field (cpf, cns or patient's medical record)"));
     }
 
     @Test

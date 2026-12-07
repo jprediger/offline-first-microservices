@@ -80,10 +80,17 @@ public class ApiExceptionHandler {
         return error(HttpStatus.NOT_FOUND, "not found");
     }
 
-    /** UNIQUE do banco (id, cpf, cns, patient_id do prontuário), ex.: numa corrida entre requisições. */
+    /**
+     * UNIQUE do banco, ex.: numa corrida entre requisições. Chave primária (mesmo id) é 409, como
+     * o reenvio; qualquer outra (cpf, cns, patient_id do prontuário) é 422, porque o registro não foi criado.
+     */
     @ExceptionHandler(DuplicateKeyException.class)
     ResponseEntity<Map<String, Object>> duplicate(DuplicateKeyException e) {
-        return error(HttpStatus.CONFLICT, "resource already exists (duplicated id, cpf or cns)");
+        String cause = String.valueOf(e.getMostSpecificCause().getMessage());
+        if (cause.contains("_pkey")) {
+            return error(HttpStatus.CONFLICT, "resource already exists");
+        }
+        return error(HttpStatus.UNPROCESSABLE_CONTENT, "duplicated unique field (cpf, cns or patient's medical record)");
     }
 
     /** CHECK ou FK do banco que escapou da validação. */

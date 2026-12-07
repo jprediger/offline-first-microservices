@@ -133,14 +133,18 @@ class ClinicalApiIntegrationTest {
                 .isEqualTo(409);
 
         // prontuário (arrays text[] vão e voltam)
+        UUID recordId = UUID.randomUUID();
         Response record = call("POST", "/prontuario", """
-                {"patient_id":"%s","blood_type":"AB-","allergies":["penicilina","látex"],"comorbidities":[]}
-                """.formatted(patientId));
+                {"id":"%s","patient_id":"%s","blood_type":"AB-","allergies":["penicilina","látex"],"comorbidities":[]}
+                """.formatted(recordId, patientId));
         assertThat(record.status()).isEqualTo(201);
         assertThat(record.body().get("allergies").toString()).isEqualTo("[\"penicilina\",\"látex\"]");
         assertThat(record.body().get("patient").get("name").asString()).isEqualTo("Paciente de Teste");
+        // reenvio do mesmo prontuário: 409; outro prontuário para a mesma pessoa: 422 (não foi criado)
+        assertThat(call("POST", "/prontuario", "{\"id\":\"%s\",\"patient_id\":\"%s\"}".formatted(recordId, patientId))
+                .status()).isEqualTo(409);
         assertThat(call("POST", "/prontuario", "{\"patient_id\":\"%s\"}".formatted(patientId)).status())
-                .isEqualTo(409);
+                .isEqualTo(422);
 
         // atendimento com avaliação e medicação do seed
         Response meds = call("GET", "/medicamento", null);

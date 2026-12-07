@@ -124,7 +124,7 @@ As entidades se dividem em dois grupos, conforme a decisão de que **atendimento
 | `modified_by`, `created_by`, `created_at` | Quem e quando. |
 | `server_updated_at` | Última gravação no servidor, mantida por trigger. |
 
-O id é um UUID gerado pelo client e enviado no `POST`. Reenviar o mesmo comando devolve `409`, que o client trata como concluído (a sincronização fica no client, sobre a API REST).
+O id é um UUID gerado pelo client e enviado no `POST`. Reenviar o mesmo comando devolve `409`, que o client trata como concluído (a sincronização fica no client, sobre a API REST). Por isso o `409` é só para o mesmo id: CPF ou CNS de outra pessoa, ou um segundo prontuário para a mesma pessoa, devolvem `422`, e o client marca o comando como falho em vez de descartá-lo.
 
 - **`patient`**: aceita vítima não identificada (`name = 'Não identificado'`, `estimated_age` no lugar de `birth_date`). `cpf` (11 dígitos) e `cns` (Cartão Nacional de Saúde, 15 dígitos) são opcionais e únicos. `email` é o destino da ficha.
 - **`medical_record`**: um por pessoa (`patient_id` único), por isso `GET /prontuario/{id}` recebe o id da pessoa. Alergias, comorbidades e medicamentos de uso contínuo são `text[]`.

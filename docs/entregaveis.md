@@ -67,7 +67,7 @@ Esqueleto de todos os componentes, sem regra de negócio.
 - Entidades: pessoa, prontuário, atendimento (sinais vitais, Glasgow, triagem, medicamentos administrados), medicamento
 - Rotas `GET/POST` do README, mais `GET /atendimento` (todos os atendimentos, para a listagem do portal)
 - `{id}` de `GET /prontuario/{id}` e `GET /atendimento/{id}` é o id da **pessoa**
-- Erros no formato `{"error": ...}` (validação com `details`): 400, 404, 409 (id ou prontuário repetido) e 422 (pessoa ou medicamento inexistente)
+- Erros no formato `{"error": ...}` (validação com `details`): 400, 404, 409 (só id repetido: o reenvio) e 422 (pessoa ou medicamento inexistente; CPF/CNS de outra pessoa; pessoa que já tem prontuário)
 
 **Pronto quando:** dá para criar pessoa → prontuário → atendimento pelo Postman e listar tudo.
 

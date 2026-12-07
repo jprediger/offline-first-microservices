@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import br.univates.medicalfield.clinical.domain.NewPatient;
 import br.univates.medicalfield.clinical.domain.Patient;
 import br.univates.medicalfield.clinical.error.ConflictException;
+import br.univates.medicalfield.clinical.error.UnprocessableException;
 import br.univates.medicalfield.clinical.error.ValidationException;
 import br.univates.medicalfield.clinical.repository.PatientRepository;
 
@@ -32,8 +33,16 @@ public class PatientService {
             throw new ValidationException(errors);
         }
         UUID id = req.id() != null ? req.id() : UUID.randomUUID();
+        // 409 só para o mesmo id (reenvio do client offline, que o trata como concluído).
+        // CPF/CNS de OUTRA pessoa é 422: esta pessoa não foi criada, e o client precisa saber.
         if (req.id() != null && patients.exists(id)) {
             throw new ConflictException("patient already exists");
+        }
+        if (req.cpf() != null && patients.existsByCpf(req.cpf())) {
+            throw new UnprocessableException("cpf already registered to another patient");
+        }
+        if (req.cns() != null && patients.existsByCns(req.cns())) {
+            throw new UnprocessableException("cns already registered to another patient");
         }
         OffsetDateTime now = OffsetDateTime.now(clock);
         Patient patient = new Patient(id, req.name(), req.birthDate(), req.estimatedAge(), req.sex(), req.cpf(),

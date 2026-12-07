@@ -37,6 +37,16 @@ public class PatientRepository {
                 .query(Boolean.class).single();
     }
 
+    public boolean existsByCpf(String cpf) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM clinical.patient WHERE cpf = ?)").param(cpf)
+                .query(Boolean.class).single();
+    }
+
+    public boolean existsByCns(String cns) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM clinical.patient WHERE cns = ?)").param(cns)
+                .query(Boolean.class).single();
+    }
+
     public Optional<Patient> findById(UUID id) {
         return jdbc.sql(SELECT + " WHERE id = ?").param(id).query(PatientRepository::map).optional();
     }

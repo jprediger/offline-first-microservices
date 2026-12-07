@@ -29,9 +29,12 @@ public class PatientController {
     }
 
     @Operation(summary = "Cadastra uma pessoa",
-            description = "O id é opcional: o client offline manda o UUID que gerou; sem id, o servidor gera.")
+            description = "O id é opcional: o client offline manda o UUID que gerou; sem id, o servidor gera. "
+                    + "Responde 409 só se já existe uma pessoa com este id (reenvio); 422 se o CPF ou o CNS "
+                    + "já é de outra pessoa.")
     @ApiResponse(responseCode = "400", ref = OpenApiConfig.BAD_REQUEST)
     @ApiResponse(responseCode = "409", ref = OpenApiConfig.CONFLICT)
+    @ApiResponse(responseCode = "422", ref = OpenApiConfig.UNPROCESSABLE)
     @PostMapping("/pessoa")
     @ResponseStatus(HttpStatus.CREATED)
     public Patient create(@RequestBody NewPatient body,

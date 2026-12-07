@@ -98,6 +98,26 @@ class ServicesTest {
             assertThatThrownBy(() -> service.create(withId, PROFESSIONAL)).isInstanceOf(ConflictException.class);
             verify(patients, never()).insert(any());
         }
+
+        @Test
+        void cpfOfAnotherPatientIsUnprocessableNotConflict() {
+            // 409 faria o client offline descartar a pessoa como "já enviada" sem ela existir.
+            when(patients.existsByCpf("52998224725")).thenReturn(true);
+            assertThatThrownBy(() -> service.create(Fixtures.patient(), PROFESSIONAL))
+                    .isInstanceOf(UnprocessableException.class).hasMessageContaining("cpf");
+            verify(patients, never()).insert(any());
+        }
+
+        @Test
+        void cnsOfAnotherPatientIsUnprocessable() {
+            when(patients.existsByCns("898001160660004")).thenReturn(true);
+            NewPatient req = Fixtures.patient();
+            NewPatient withCns = new NewPatient(null, req.name(), req.birthDate(), null, null, null, "898001160660004",
+                    null, null, null, null);
+            assertThatThrownBy(() -> service.create(withCns, PROFESSIONAL))
+                    .isInstanceOf(UnprocessableException.class).hasMessageContaining("cns");
+            verify(patients, never()).insert(any());
+        }
     }
 
     @Nested
@@ -115,11 +135,24 @@ class ServicesTest {
         }
 
         @Test
-        void patientWithRecordIsConflict() {
+        void patientWithAnotherRecordIsUnprocessable() {
             when(patients.exists(PATIENT_ID)).thenReturn(true);
             when(records.existsForPatient(PATIENT_ID)).thenReturn(true);
             assertThatThrownBy(() -> service.create(Fixtures.medicalRecord(), PROFESSIONAL))
-                    .isInstanceOf(ConflictException.class);
+                    .isInstanceOf(UnprocessableException.class).hasMessageContaining("already has");
+        }
+
+        @Test
+        void resendOfSameRecordIsConflict() {
+            UUID id = UUID.randomUUID();
+            NewMedicalRecord base = Fixtures.medicalRecord();
+            NewMedicalRecord withId = new NewMedicalRecord(id, base.patientId(), base.bloodType(), base.allergies(),
+                    base.comorbidities(), base.continuousMedications(), base.notes());
+            when(records.exists(id)).thenReturn(true);
+            when(patients.exists(PATIENT_ID)).thenReturn(true);
+            when(records.existsForPatient(PATIENT_ID)).thenReturn(true);
+            assertThatThrownBy(() -> service.create(withId, PROFESSIONAL)).isInstanceOf(ConflictException.class);
+            verify(records, never()).insert(any());
         }
 
         @Test
