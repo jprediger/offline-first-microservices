@@ -100,10 +100,12 @@ func routes(store handler.ProfessionalStore, tokens *token.Manager, sink audit.S
 	// O próprio OpenAPI fica fora de apiRoutes: não é uma rota documentada nele.
 	mux.HandleFunc("GET /openapi.json", apidocs.Handler)
 
-	return middleware.Chain(mux,
-		middleware.RequestID,
-		middleware.AccessLog(serviceName, sink),
-	)
+	// Chain of Responsibility: cada linha embrulha a anterior, então a requisição
+	// entra pela última e percorre RequestID → AccessLog → mux → (JWT na rota) → rota.
+	var h http.Handler = mux
+	h = middleware.AccessLog(serviceName, sink, h)
+	h = middleware.RequestID(h)
+	return h
 }
 
 type route struct {
@@ -114,10 +116,9 @@ type route struct {
 // apiRoutes são as rotas da API. Cada uma precisa estar em internal/apidocs/openapi.json
 // (TestOpenAPIMatchesRoutes confere nos dois sentidos).
 func apiRoutes(store handler.ProfessionalStore, tokens *token.Manager) []route {
-	requireJWT := middleware.RequireJWT(tokens)
 	return []route{
 		{"GET /health", http.HandlerFunc(handler.Health)},
 		{"POST /auth/login", handler.NewLogin(store, tokens)},
-		{"GET /profissional", requireJWT(handler.NewProfessionals(store))},
+		{"GET /profissional", middleware.RequireJWT(tokens, handler.NewProfessionals(store))},
 	}
 }

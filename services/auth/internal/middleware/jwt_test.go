@@ -47,7 +47,7 @@ func TestRequireJWT(t *testing.T) {
 				req.Header.Set("Authorization", tc.header)
 			}
 			rec := httptest.NewRecorder()
-			RequireJWT(tokens)(next).ServeHTTP(rec, req)
+			RequireJWT(tokens, next).ServeHTTP(rec, req)
 
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, quer %d", rec.Code, tc.wantStatus)
@@ -101,7 +101,7 @@ func TestOuterLinkSeesClaimsSetByRequireJWT(t *testing.T) {
 		})
 	}
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	h := Chain(RequireJWT(tokens)(ok), outer)
+	h := outer(RequireJWT(tokens, ok))
 
 	req := httptest.NewRequest(http.MethodGet, "/profissional", nil)
 	req.Header.Set("Authorization", "Bearer "+valid)
@@ -124,34 +124,9 @@ func TestAuthInfoEmptyWhenUnauthenticated(t *testing.T) {
 	}
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	rec := httptest.NewRecorder()
-	Chain(RequireJWT(tokens)(ok), outer).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/profissional", nil))
+	outer(RequireJWT(tokens, ok)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/profissional", nil))
 
 	if rec.Code != http.StatusUnauthorized || seenAfter != "" {
 		t.Fatalf("status %d, professional_id %q; quer 401 e vazio (vai como null no log)", rec.Code, seenAfter)
-	}
-}
-
-func TestChainOrder(t *testing.T) {
-	var order []string
-	mark := func(name string) func(http.Handler) http.Handler {
-		return func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				order = append(order, name)
-				next.ServeHTTP(w, r)
-			})
-		}
-	}
-	final := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { order = append(order, "route") })
-
-	Chain(final, mark("first"), mark("second")).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
-
-	want := []string{"first", "second", "route"}
-	if len(order) != len(want) {
-		t.Fatalf("ordem = %v, quer %v", order, want)
-	}
-	for i := range want {
-		if order[i] != want[i] {
-			t.Fatalf("ordem = %v, quer %v", order, want)
-		}
 	}
 }

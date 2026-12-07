@@ -86,11 +86,12 @@ func TestAccessLogRecordsRequest(t *testing.T) {
 	sink := &memorySink{}
 	start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	clock := []time.Time{start, start.Add(42 * time.Millisecond)}
-	al := accessLog("auth", sink, func() time.Time { t := clock[0]; clock = clock[1:]; return t })
-
-	h := Chain(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	now := func() time.Time { t := clock[0]; clock = clock[1:]; return t }
+	route := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
-	}), RequestID, al)
+	})
+
+	h := RequestID(accessLog("auth", sink, now, route))
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/login?debug=1", nil)
 	req.Header.Set(RequestIDHeader, "req-1")
@@ -114,7 +115,7 @@ func TestAccessLogRecordsRequest(t *testing.T) {
 
 func TestAccessLogDefaultsTo200WhenHandlerOnlyWrites(t *testing.T) {
 	sink := &memorySink{}
-	h := AccessLog("auth", sink)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := AccessLog("auth", sink, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
@@ -139,7 +140,7 @@ func TestAccessLogBeforeJWTRecords401AndProfessional(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sink := &memorySink{}
-			h := Chain(RequireJWT(tokens)(ok), RequestID, AccessLog("auth", sink))
+			h := RequestID(AccessLog("auth", sink, RequireJWT(tokens, ok)))
 			req := httptest.NewRequest(http.MethodGet, "/profissional", nil)
 			if tc.auth != "" {
 				req.Header.Set("Authorization", tc.auth)
@@ -160,7 +161,7 @@ func TestAccessLogBeforeJWTRecords401AndProfessional(t *testing.T) {
 // Um panic na rota vira 500 no log e continua subindo para o net/http.
 func TestAccessLogRecordsPanicAs500(t *testing.T) {
 	sink := &memorySink{}
-	h := AccessLog("auth", sink)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
+	h := AccessLog("auth", sink, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
 
 	func() {
 		defer func() {
@@ -216,7 +217,7 @@ func TestStatusRecorderUnwraps(t *testing.T) {
 // Panic depois da resposta enviada: o log fica com o status que o cliente recebeu.
 func TestAccessLogKeepsSentStatusOnLatePanic(t *testing.T) {
 	sink := &memorySink{}
-	h := AccessLog("auth", sink)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := AccessLog("auth", sink, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		panic(http.ErrAbortHandler)
 	}))

@@ -1,3 +1,9 @@
+// Package middleware: elos da Chain of Responsibility do auth.
+//
+// Cada elo recebe o próximo handler (next) e devolve um handler novo, que faz a
+// sua parte e chama next.ServeHTTP, ou barra a requisição respondendo direto
+// (ex.: 401 do RequireJWT). A montagem fica em routes(), no cmd/server/main.go.
+// Ordem (docs/padroes-de-projeto.md §4): RequestID → AccessLog → JWT → rota.
 package middleware
 
 import (

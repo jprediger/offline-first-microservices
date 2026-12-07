@@ -45,27 +45,25 @@ func WithAuthInfo(ctx context.Context) (context.Context, *AuthInfo) {
 	return context.WithValue(ctx, authInfoKey{}, info), info
 }
 
-// RequireJWT é o elo que exige "Authorization: Bearer <jwt>" válido.
-// Sem token ou com token inválido, barra com 401; senão grava os claims no
-// AuthInfo do contexto (lidos com ClaimsFrom) e passa adiante.
-func RequireJWT(v TokenValidator) Middleware {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			raw, ok := bearerToken(r.Header.Get("Authorization"))
-			if !ok {
-				unauthorized(w, "missing bearer token")
-				return
-			}
-			claims, err := v.Validate(raw)
-			if err != nil {
-				unauthorized(w, "invalid or expired token")
-				return
-			}
-			ctx, info := WithAuthInfo(r.Context())
-			info.claims = claims
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
-	}
+// RequireJWT é o elo que exige "Authorization: Bearer <jwt>" válido antes de next.
+// Sem token ou com token inválido, barra com 401 e next não roda; senão grava os
+// claims no AuthInfo do contexto (lidos com ClaimsFrom) e passa adiante.
+func RequireJWT(v TokenValidator, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, ok := bearerToken(r.Header.Get("Authorization"))
+		if !ok {
+			unauthorized(w, "missing bearer token")
+			return // barra: next não roda
+		}
+		claims, err := v.Validate(raw)
+		if err != nil {
+			unauthorized(w, "invalid or expired token")
+			return // barra: next não roda
+		}
+		ctx, info := WithAuthInfo(r.Context())
+		info.claims = claims
+		next.ServeHTTP(w, r.WithContext(ctx)) // passa adiante
+	})
 }
 
 // ClaimsFrom devolve os claims gravados pelo RequireJWT, se houver.
