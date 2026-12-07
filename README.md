@@ -37,39 +37,7 @@ Por isso o dispositivo do socorrista precisa **funcionar 100% offline** e **sinc
 
 ## Visão geral da arquitetura
 
-```mermaid
-flowchart LR
-    subgraph Campo["Dispositivo do socorrista"]
-        CLIENT["client<br/>(GUI offline-first)"]
-        LOCALDB[("Banco local<br/>embarcado")]
-        CLIENT --- LOCALDB
-    end
-
-    subgraph VM["VM Univates — Docker Compose"]
-        GW["gateway<br/>Nginx :80"]
-        ADMIN["admin<br/>(React)"]
-        AUTH["auth<br/>Go"]
-        CLIN["clinical<br/>Java / Spring Boot"]
-        DOC["document<br/>Python / FastAPI"]
-        PG[("PostgreSQL<br/>schemas: auth, clinical, audit")]
-        MAIL["Mailpit<br/>(SMTP de teste)"]
-
-        GW --> ADMIN
-        GW -->|/auth/*| AUTH
-        GW -->|/pessoa /prontuario<br/>/atendimento /medicamento| CLIN
-        GW -->|/ficha/* /log| DOC
-        DOC -->|REST interno| CLIN
-        DOC --> MAIL
-        AUTH --> PG
-        CLIN --> PG
-        DOC --> PG
-    end
-
-    CLIENT -->|REST / HTTP| GW
-    BROWSER["Navegador"] -->|HTTP| GW
-```
-
-Versão em imagem: [docs/arquitetura.png](docs/arquitetura.png) (gerada de [docs/arquitetura.mmd](docs/arquitetura.mmd)).
+<img width="922" height="612" alt="WhatsApp Image 2026-12-07 at 16 38 05" src="https://github.com/user-attachments/assets/f9b44e51-c7cc-4e85-8b95-e0179e1e3954" />
 
 Princípios:
 
