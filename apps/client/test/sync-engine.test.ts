@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../src/db/database.ts';
 import { ConnectivityMonitor } from '../src/sync/connectivity.ts';
-import { SyncEngine } from '../src/sync/sync-engine.ts';
+import { SyncEngine, WAITING_PARENT } from '../src/sync/sync-engine.ts';
 import { ClinicalFacade } from '../src/data/clinical-facade.ts';
 import { created, fakeApi, networkError, resetDb, status } from './helpers.ts';
 
@@ -70,16 +70,93 @@ describe('SyncEngine (invoker dos Commands)', () => {
 
   it('outro 4xx marca como falho e segue com os próximos', async () => {
     await enqueueThree();
-    fakeApi({ 'POST /pessoa': status(400), 'POST /prontuario': status(422), 'POST /atendimento': created, ...pullRoutes });
+    fakeApi({ 'POST /pessoa': created, 'POST /prontuario': status(422), 'POST /atendimento': created, ...pullRoutes });
 
     await engine.requestSync();
 
     const left = await db.outbox.orderBy('seq').toArray();
-    expect(left.map((x) => [x.entity, x.status, x.attempts])).toEqual([
-      ['patient', 'failed', 1],
-      ['medicalRecord', 'failed', 1],
+    expect(left.map((x) => [x.entity, x.status, x.attempts, x.lastError])).toEqual([['medicalRecord', 'failed', 1, 'erro 422']]);
+  });
+
+  it('pessoa falha: prontuário e atendimento dela esperam na fila, sem POST; reenviada, saem juntos', async () => {
+    await enqueueThree();
+    const api = fakeApi({ 'POST /pessoa': status(400), 'POST /prontuario': created, 'POST /atendimento': created, ...pullRoutes });
+
+    await engine.requestSync();
+
+    expect(api.calls.filter((c) => c.method === 'POST').map((c) => c.route)).not.toContain('/prontuario');
+    expect(api.calls.filter((c) => c.method === 'POST').map((c) => c.route)).not.toContain('/atendimento');
+    const left = await db.outbox.orderBy('seq').toArray();
+    expect(left.map((x) => [x.entity, x.status, x.attempts, x.lastError])).toEqual([
+      ['patient', 'failed', 1, 'erro 400'],
+      ['medicalRecord', 'pending', 0, WAITING_PARENT],
+      ['encounter', 'pending', 0, WAITING_PARENT],
     ]);
-    expect(left[0].lastError).toBe('erro 400');
+
+    fakeApi({ 'POST /pessoa': created, 'POST /prontuario': created, 'POST /atendimento': created, ...pullRoutes });
+    await facade.retryFailed();
+    await vi.waitFor(async () => expect(await db.outbox.count()).toBe(0));
+  });
+
+  it('duas abas: o prontuário só sai depois que a pessoa foi criada no servidor', async () => {
+    await enqueueThree();
+    const otherTab = new SyncEngine(monitor, () => token, onUnauthorized);
+    const created_ = new Set<string>();
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    const api = fakeApi({
+      'POST /pessoa': async (b) => {
+        await slow;
+        created_.add(b.id);
+        return created();
+      },
+      'POST /prontuario': (b) => (created_.has(b.patient_id) ? created() : status(422)()),
+      'POST /atendimento': (b) => (created_.has(b.patient_id) ? created() : status(422)()),
+      ...pullRoutes,
+    });
+
+    const both = Promise.all([engine.requestSync(), otherTab.requestSync()]);
+    await vi.waitFor(() => expect(api.calls.some((c) => c.route === '/pessoa')).toBe(true));
+    release();
+    await both;
+
+    expect(api.calls.filter((c) => c.route === '/pessoa')).toHaveLength(1);
+    expect(await db.outbox.count()).toBe(0);
+  });
+
+  it('parou por rede fora: tenta de novo sozinho, sem esperar uma transição online', async () => {
+    engine.stop();
+    engine = new SyncEngine(monitor, () => token, onUnauthorized, 20);
+    await enqueueThree();
+    let down = true;
+    fakeApi({
+      'POST /pessoa': () => (down ? networkError() : created()),
+      'POST /prontuario': created,
+      'POST /atendimento': created,
+      ...pullRoutes,
+    });
+
+    await engine.start();
+    expect(await db.outbox.count()).toBe(3);
+    expect(engine.status.lastError).toBe('sem conexão com o servidor');
+
+    down = false;
+    await vi.waitFor(async () => expect(await db.outbox.count()).toBe(0));
+    expect(engine.status.lastError).toBeUndefined();
+  });
+
+  it('offline não fica tentando de novo', async () => {
+    engine.stop();
+    engine = new SyncEngine(monitor, () => token, onUnauthorized, 20);
+    await enqueueThree();
+    const api = fakeApi({ 'POST /pessoa': networkError, ...pullRoutes });
+
+    await engine.start();
+    monitor.setSimulatedOnline(false);
+    const before = api.calls.length;
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(api.calls.length).toBe(before);
   });
 
   it.each([

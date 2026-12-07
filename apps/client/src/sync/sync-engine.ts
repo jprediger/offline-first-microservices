@@ -6,16 +6,21 @@ import {
   onRequest,
   sendLogs,
 } from '@medicalfield/shared';
-import { db } from '../db/database.ts';
+import { db, type OutboxEntry } from '../db/database.ts';
 import { commandFor } from './commands.ts';
 import type { ConnectivityMonitor } from './connectivity.ts';
 
 // Invoker dos Commands. Um ciclo de sync:
 //   1. envia a outbox em ordem de seq (2xx/409 = feito; outro 4xx = falho, segue;
 //      rede/5xx = para e tenta depois; 401 = para e pede login, fila intacta);
+//      prontuário e atendimento só saem depois que a pessoa deles saiu da fila;
 //   2. baixa os dados de apoio (GET /medicamento, /prontuario, /atendimento);
 //   3. envia os logs locais (POST /log).
-// Só um ciclo por vez; um pedido durante o ciclo agenda mais uma volta no fim.
+// Só um ciclo por vez, também entre abas (Web Locks): a outbox do IndexedDB é uma só.
+// Um pedido durante o ciclo agenda mais uma volta no fim.
+// Volta da conexão: a transição para online dispara o sync; e um ciclo que parou por
+// rede/5xx tenta de novo a cada `retryDelayMs` (navigator.onLine pode dizer "online"
+// com a rede fora, e aí não há transição para avisar).
 
 export interface SyncStatus {
   running: boolean;
@@ -27,6 +32,8 @@ export interface SyncStatus {
 type Outcome = 'ok' | 'stop' | 'login';
 
 const LOG_BATCH = 1000; // máximo do POST /log
+const LOCK = 'medicalfield-sync';
+export const WAITING_PARENT = 'aguardando a pessoa ser sincronizada';
 
 export class SyncEngine {
   status: SyncStatus = { running: false, needsLogin: false };
@@ -35,19 +42,24 @@ export class SyncEngine {
   private again = false;
   private abort = new AbortController();
   private unsubscribe: (() => void) | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly monitor: ConnectivityMonitor,
     private readonly getToken: () => string | null,
     private readonly onUnauthorized: () => void,
+    private readonly retryDelayMs = 10_000,
   ) {}
 
   /** Recupera entradas presas, passa a observar a conectividade e tenta um sync. */
   async start(): Promise<void> {
-    await db.outbox.where('status').equals('sending').modify({ status: 'pending' }); // aba fechada no meio do envio
+    await withSyncLock(recoverStuck);
     this.unsubscribe = this.monitor.subscribe((state) => {
       if (state === 'online') void this.requestSync();
-      else this.abort.abort(); // modo offline: nenhuma requisição continua saindo
+      else {
+        this.clearRetry();
+        this.abort.abort(); // modo offline: nenhuma requisição continua saindo
+      }
     });
     await this.requestSync();
   }
@@ -55,6 +67,7 @@ export class SyncEngine {
   stop(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.clearRetry();
     this.abort.abort();
   }
 
@@ -90,29 +103,60 @@ export class SyncEngine {
   private async runOnce(): Promise<void> {
     const token = this.getToken();
     if (this.monitor.state !== 'online' || !token || this.status.needsLogin) return;
+    this.clearRetry();
     this.abort = new AbortController();
     const signal = this.abort.signal;
     this.setStatus({ running: true });
+    let outcome: Outcome = 'stop';
     try {
-      const outcome = (await this.push(token, signal)) === 'ok' ? await this.download(token, signal) : 'stop';
+      outcome = await withSyncLock(async () => {
+        await recoverStuck(); // com a trava na mão nenhuma aba está enviando: "sending" é resto de aba fechada
+        const pushed = await this.push(token, signal);
+        return pushed === 'ok' ? this.download(token, signal) : pushed;
+      });
       if (outcome === 'ok') this.setStatus({ lastError: undefined, lastSyncAt: new Date().toISOString() });
     } finally {
       this.setStatus({ running: false });
     }
+    if (outcome === 'stop' && !signal.aborted) this.scheduleRetry();
+  }
+
+  /** Rede ou servidor fora: tenta de novo mais tarde, sem depender de uma transição para online. */
+  private scheduleRetry(): void {
+    this.clearRetry();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.requestSync();
+    }, this.retryDelayMs);
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
   }
 
   private async push(token: string, signal: AbortSignal): Promise<Outcome> {
-    const entries = await db.outbox.where('status').equals('pending').sortBy('seq');
+    const entries = await db.outbox.orderBy('seq').toArray();
+    // Pessoas ainda na fila (pendentes ou falhas) não existem no servidor: prontuário e
+    // atendimento delas esperam. Enviados antes, voltariam 422 "patient not found".
+    const unsynced = new Set(entries.filter((e) => e.entity === 'patient').map((e) => e.entityId));
     for (const entry of entries) {
+      if (entry.status !== 'pending') continue;
       if (signal.aborted) return 'stop';
       const seq = entry.seq!;
+      if (entry.entity !== 'patient' && unsynced.has(parentOf(entry))) {
+        if (entry.lastError !== WAITING_PARENT) await db.outbox.update(seq, { lastError: WAITING_PARENT });
+        continue;
+      }
       await db.outbox.update(seq, { status: 'sending', attempts: entry.attempts + 1 });
       try {
         await commandFor(entry).execute(token, signal);
         await db.outbox.delete(seq);
+        if (entry.entity === 'patient') unsynced.delete(entry.entityId);
       } catch (err) {
         if (err instanceof HttpError && err.status === 409) {
           await db.outbox.delete(seq); // já existe no servidor: o reenvio é idempotente
+          if (entry.entity === 'patient') unsynced.delete(entry.entityId);
         } else if (err instanceof HttpError && err.status === 401) {
           await db.outbox.update(seq, { status: 'pending', attempts: entry.attempts });
           return this.unauthorized();
@@ -172,6 +216,26 @@ export class SyncEngine {
     this.status = { ...this.status, ...patch };
     for (const listener of this.listeners) listener(this.status);
   }
+}
+
+function parentOf(entry: OutboxEntry): string {
+  return (entry.payload as { patient_id: string }).patient_id;
+}
+
+/** Entradas em "sending" sem ninguém enviando (aba fechada no meio do envio) voltam para a fila. */
+async function recoverStuck(): Promise<void> {
+  await db.outbox.where('status').equals('sending').modify({ status: 'pending' });
+}
+
+// Trava do sync. Com Web Locks ela vale para todas as abas da mesma origem; sem a API
+// (testes em jsdom), vale para este contexto JS.
+let localChain: Promise<unknown> = Promise.resolve();
+
+function withSyncLock<T>(fn: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.locks) return navigator.locks.request(LOCK, fn);
+  const run = localChain.then(fn, fn);
+  localChain = run.catch(() => undefined);
+  return run;
 }
 
 function describe(err: unknown): string {

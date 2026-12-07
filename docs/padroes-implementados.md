@@ -117,11 +117,11 @@ Padrões de arquitetura (fora do catálogo GoF): veja [o final do documento](#pa
 | Comandos concretos | `CreatePatientCommand`, `CreateMedicalRecordCommand`, `CreateEncounterCommand` | [commands.ts](../apps/client/src/sync/commands.ts) |
 | Armazenamento | tabela `outbox` (`OutboxEntry`) em `db/database.ts` | [database.ts](../apps/client/src/db/database.ts) (versão 2 do schema, com as entidades e os logs locais) |
 | Reconstrução | `sync/commands/registry.ts` | `commandFor(entry)` em [commands.ts](../apps/client/src/sync/commands.ts) |
-| Invoker | `SyncEngine` em `sync/sync-engine.ts` | [sync-engine.ts](../apps/client/src/sync/sync-engine.ts): um ciclo por vez, ordem de `seq`; 2xx/409 remove, outro 4xx marca `failed` e segue, rede/5xx para, 401 para e pede login |
+| Invoker | `SyncEngine` em `sync/sync-engine.ts` | [sync-engine.ts](../apps/client/src/sync/sync-engine.ts): um ciclo por vez (também entre abas, via Web Locks), ordem de `seq`; prontuário e atendimento esperam a pessoa deles sair da fila; 2xx/409 remove, outro 4xx marca `failed` e segue, rede/5xx para e tenta de novo sozinho, 401 para e pede login |
 | Receiver | API via gateway (`POST /pessoa`, `/prontuario`, `/atendimento`) | [api.ts](../packages/shared/src/api.ts) (`createPatient`, `createMedicalRecord`, `createEncounter`) |
 
 **Como demonstrar:** passo 12: DevTools → Application → IndexedDB → `medicalfield` → `outbox` com três linhas (pessoa → prontuário → atendimento). Passo 14: aba Network com os três `POST` em ordem, depois os `GET` de apoio e o `POST /log`; a tela "Fila de sincronização" esvazia.
-**Testes:** [sync-engine.test.ts](../apps/client/test/sync-engine.test.ts) (ordem, 409, 4xx, 5xx, rede, 401, um ciclo por vez, `sending` preso).
+**Testes:** [sync-engine.test.ts](../apps/client/test/sync-engine.test.ts) (ordem, 409, 4xx, 5xx, rede, 401, um ciclo por vez, duas abas, filho esperando a pessoa, nova tentativa automática, `sending` preso).
 
 ---
 
