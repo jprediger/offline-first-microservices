@@ -1,0 +1,1729 @@
+{
+  "info": {
+    "name": "MedicalField API",
+    "description": "Todas as rotas dos serviços auth, clinical e document pelo gateway. Rode a coleção inteira (Runner ou newman): o login guarda o token e cada execução cria registros com UUIDs novos.\n\nDocumentação completa: {{baseUrl}}/docs",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost"
+    },
+    {
+      "key": "mailpitUrl",
+      "value": "http://localhost:8025"
+    },
+    {
+      "key": "registration",
+      "value": "RES0001"
+    },
+    {
+      "key": "password",
+      "value": "medicalfield-dev",
+      "description": "Senha de desenvolvimento do seed (db/init/03_seed.sql)"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "medicationId",
+      "value": ""
+    },
+    {
+      "key": "patientId",
+      "value": ""
+    },
+    {
+      "key": "recordId",
+      "value": ""
+    },
+    {
+      "key": "encounterId",
+      "value": ""
+    },
+    {
+      "key": "assessmentId",
+      "value": ""
+    },
+    {
+      "key": "administrationId",
+      "value": ""
+    },
+    {
+      "key": "logRequestId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Saúde (health)",
+      "description": "GET /health de cada serviço pelo gateway (públicas).",
+      "item": [
+        {
+          "name": "GET /health/auth",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/auth",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "auth"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /health/clinical",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/clinical",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "clinical"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /health/document",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/document",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "document"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "auth (Go)",
+      "item": [
+        {
+          "name": "POST /auth/login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"token presente\", () => pm.expect(j.access_token).to.be.a(\"string\"));",
+                  "pm.collectionVariables.set(\"token\", j.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"registration\": \"{{registration}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Login do socorrista do seed. Guarda o access_token na variável token."
+          }
+        },
+        {
+          "name": "POST /auth/login (senha errada → 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"registration\": \"{{registration}}\",\n  \"password\": \"senha-errada\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /profissional",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"tem RES0001\", () => pm.expect(pm.response.json().map(p => p.registration)).to.include(\"RES0001\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/profissional",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profissional"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /profissional (sem token → 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/profissional",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profissional"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clinical (Java)",
+      "description": "Os ids são UUIDs novos a cada execução (gerados no pre-request do POST /pessoa), então rodar de novo não dá 409.",
+      "item": [
+        {
+          "name": "GET /medicamento",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const meds = pm.response.json();",
+                  "pm.test(\"lista não vazia\", () => pm.expect(meds.length).to.be.above(0));",
+                  "const dip = meds.find(m => m.name === \"Dipirona\") || meds[0];",
+                  "pm.collectionVariables.set(\"medicationId\", dip.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/medicamento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "medicamento"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST /pessoa",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "[\"patientId\",\"recordId\",\"encounterId\",\"assessmentId\",\"administrationId\",\"logRequestId\"].forEach(k => pm.collectionVariables.set(k, pm.variables.replaceIn(\"{{$guid}}\")));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pessoa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pessoa"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{patientId}}\",\n  \"name\": \"Paciente Postman\",\n  \"birth_date\": \"1985-06-15\",\n  \"sex\": \"female\",\n  \"phone\": \"51999990010\",\n  \"email\": \"paciente.{{patientId}}@example.com\",\n  \"emergency_contact_name\": \"Familiar Postman\",\n  \"emergency_contact_phone\": \"51999990011\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST /pessoa (id repetido → 409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pessoa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pessoa"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{patientId}}\",\n  \"name\": \"Paciente Postman\",\n  \"birth_date\": \"1985-06-15\",\n  \"sex\": \"female\",\n  \"phone\": \"51999990010\",\n  \"email\": \"paciente.{{patientId}}@example.com\",\n  \"emergency_contact_name\": \"Familiar Postman\",\n  \"emergency_contact_phone\": \"51999990011\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST /prontuario",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/prontuario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "prontuario"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{recordId}}\",\n  \"patient_id\": \"{{patientId}}\",\n  \"blood_type\": \"B+\",\n  \"allergies\": [\n    \"penicilina\"\n  ],\n  \"comorbidities\": [\n    \"hipertensão arterial\"\n  ],\n  \"continuous_medications\": [\n    \"losartana 50 mg\"\n  ],\n  \"notes\": \"Criado pela coleção do Postman.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /prontuario",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"contém o registro {{recordId}}\", () => pm.expect(pm.response.json().map(x => x.id)).to.include(pm.collectionVariables.get(\"recordId\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/prontuario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "prontuario"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /prontuario/{id} (id da pessoa)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/prontuario/{{patientId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "prontuario",
+                "{{patientId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST /atendimento",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{encounterId}}\",\n  \"patient_id\": \"{{patientId}}\",\n  \"started_at\": \"2026-12-07T10:00:00-03:00\",\n  \"location\": \"BR-386, km 340, Estrela/RS\",\n  \"latitude\": -29.5,\n  \"longitude\": -51.95,\n  \"chief_complaint\": \"Queda de moto, dor no braço esquerdo\",\n  \"triage_protocol\": \"manchester\",\n  \"triage_color\": \"yellow\",\n  \"destination\": \"Hospital Bruno Born\",\n  \"notes\": \"Criado pela coleção do Postman.\",\n  \"recorded_at\": \"2026-12-07T10:20:00-03:00\",\n  \"assessments\": [\n    {\n      \"id\": \"{{assessmentId}}\",\n      \"measured_at\": \"2026-12-07T10:05:00-03:00\",\n      \"systolic_bp\": 130,\n      \"diastolic_bp\": 85,\n      \"heart_rate\": 98,\n      \"respiratory_rate\": 18,\n      \"spo2\": 97,\n      \"temperature\": 36.5,\n      \"blood_glucose\": 110,\n      \"pain_score\": 7,\n      \"glasgow_eye\": 4,\n      \"glasgow_verbal\": 5,\n      \"glasgow_motor\": 6,\n      \"notes\": \"Consciente e orientada.\"\n    }\n  ],\n  \"medication_administrations\": [\n    {\n      \"id\": \"{{administrationId}}\",\n      \"medication_id\": \"{{medicationId}}\",\n      \"administered_at\": \"2026-12-07T10:10:00-03:00\",\n      \"dose\": 1,\n      \"dose_unit\": \"g\",\n      \"route\": \"intravenous\",\n      \"notes\": \"Analgesia.\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /atendimento",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"contém o registro {{encounterId}}\", () => pm.expect(pm.response.json().map(x => x.id)).to.include(pm.collectionVariables.get(\"encounterId\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /atendimento/{id} (id da pessoa)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"contém o registro {{encounterId}}\", () => pm.expect(pm.response.json().map(x => x.id)).to.include(pm.collectionVariables.get(\"encounterId\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento/{{patientId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento",
+                "{{patientId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /atendimento (sem token → 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "GET /interno/ficha/{id} (não exposta → 404 no gateway)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/interno/ficha/{{encounterId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "interno",
+                "ficha",
+                "{{encounterId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Rota interna do clinical, chamada só pelo document na rede Docker. O gateway não repassa /interno."
+          }
+        }
+      ]
+    },
+    {
+      "name": "document (Python)",
+      "description": "Usa o atendimento criado na pasta clinical (encounterId).",
+      "item": [
+        {
+          "name": "GET /ficha/{id}/pdf",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"é PDF\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/pdf\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ficha/{{encounterId}}/pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ficha",
+                "{{encounterId}}",
+                "pdf"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST /ficha/{id}/email",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"enviado\", () => pm.expect(pm.response.json().status).to.eql(\"sent\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ficha/{{encounterId}}/email",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ficha",
+                "{{encounterId}}",
+                "email"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": \"familia@example.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /ficha/{id}/pdf (inexistente → 404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ficha/00000000-0000-4000-8000-000000000000/pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ficha",
+                "00000000-0000-4000-8000-000000000000",
+                "pdf"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "POST /log",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"recebido\", () => pm.expect(pm.response.json().received).to.eql(1));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/log",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entries\": [\n    {\n      \"timestamp\": \"2026-12-07T10:00:00-03:00\",\n      \"service\": \"clinical\",\n      \"method\": \"POST\",\n      \"route\": \"/atendimento\",\n      \"status\": 201,\n      \"duration_ms\": 35,\n      \"request_id\": \"{{logRequestId}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET /log",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"tem items\", () => pm.expect(pm.response.json().items).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/log?source=client&limit=20&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ],
+              "query": [
+                {
+                  "key": "source",
+                  "value": "client"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Roteiro (backend, passos 1–17)",
+      "description": "A parte do roteiro de testes que passa pela API, na ordem. Os passos de tela (portal e client) e o passo 9 (INSERT no banco) estão em docs/roteiro-testes.md.",
+      "item": [
+        {
+          "name": "Passo 1/5 — Autenticar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"token presente\", () => pm.expect(j.access_token).to.be.a(\"string\"));",
+                  "pm.collectionVariables.set(\"token\", j.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"registration\": \"{{registration}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Login do socorrista do seed. Guarda o access_token na variável token."
+          }
+        },
+        {
+          "name": "Passo 2 — Listar cadastros: medicamentos",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "[\"patientId\",\"recordId\",\"encounterId\",\"assessmentId\",\"administrationId\",\"logRequestId\"].forEach(k => pm.collectionVariables.set(k, pm.variables.replaceIn(\"{{$guid}}\")));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const meds = pm.response.json();",
+                  "pm.test(\"lista não vazia\", () => pm.expect(meds.length).to.be.above(0));",
+                  "const dip = meds.find(m => m.name === \"Dipirona\") || meds[0];",
+                  "pm.collectionVariables.set(\"medicationId\", dip.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/medicamento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "medicamento"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 2 — Listar cadastros: profissionais",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/profissional",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profissional"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 3 — Listar prontuários",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/prontuario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "prontuario"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 4 — Listar atendimentos",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 7 — Registrar pessoa (online)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pessoa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pessoa"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{patientId}}\",\n  \"name\": \"Paciente Postman\",\n  \"birth_date\": \"1985-06-15\",\n  \"sex\": \"female\",\n  \"phone\": \"51999990010\",\n  \"email\": \"paciente.{{patientId}}@example.com\",\n  \"emergency_contact_name\": \"Familiar Postman\",\n  \"emergency_contact_phone\": \"51999990011\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 7 — Registrar prontuário (online)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/prontuario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "prontuario"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{recordId}}\",\n  \"patient_id\": \"{{patientId}}\",\n  \"blood_type\": \"B+\",\n  \"allergies\": [\n    \"penicilina\"\n  ],\n  \"comorbidities\": [\n    \"hipertensão arterial\"\n  ],\n  \"continuous_medications\": [\n    \"losartana 50 mg\"\n  ],\n  \"notes\": \"Criado pela coleção do Postman.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 13 — Antes do sync o atendimento não existe",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ainda não contém o registro\", () => pm.expect(pm.response.json().map(x => x.id)).to.not.include(pm.collectionVariables.get(\"encounterId\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 7/14 — Registrar atendimento (envio da fila)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{encounterId}}\",\n  \"patient_id\": \"{{patientId}}\",\n  \"started_at\": \"2026-12-07T10:00:00-03:00\",\n  \"location\": \"BR-386, km 340, Estrela/RS\",\n  \"latitude\": -29.5,\n  \"longitude\": -51.95,\n  \"chief_complaint\": \"Queda de moto, dor no braço esquerdo\",\n  \"triage_protocol\": \"manchester\",\n  \"triage_color\": \"yellow\",\n  \"destination\": \"Hospital Bruno Born\",\n  \"notes\": \"Criado pela coleção do Postman.\",\n  \"recorded_at\": \"2026-12-07T10:20:00-03:00\",\n  \"assessments\": [\n    {\n      \"id\": \"{{assessmentId}}\",\n      \"measured_at\": \"2026-12-07T10:05:00-03:00\",\n      \"systolic_bp\": 130,\n      \"diastolic_bp\": 85,\n      \"heart_rate\": 98,\n      \"respiratory_rate\": 18,\n      \"spo2\": 97,\n      \"temperature\": 36.5,\n      \"blood_glucose\": 110,\n      \"pain_score\": 7,\n      \"glasgow_eye\": 4,\n      \"glasgow_verbal\": 5,\n      \"glasgow_motor\": 6,\n      \"notes\": \"Consciente e orientada.\"\n    }\n  ],\n  \"medication_administrations\": [\n    {\n      \"id\": \"{{administrationId}}\",\n      \"medication_id\": \"{{medicationId}}\",\n      \"administered_at\": \"2026-12-07T10:10:00-03:00\",\n      \"dose\": 1,\n      \"dose_unit\": \"g\",\n      \"route\": \"intravenous\",\n      \"notes\": \"Analgesia.\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 14 — Reenvio da fila: id repetido → 409 (idempotente)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"{{encounterId}}\",\n  \"patient_id\": \"{{patientId}}\",\n  \"started_at\": \"2026-12-07T10:00:00-03:00\",\n  \"location\": \"BR-386, km 340, Estrela/RS\",\n  \"latitude\": -29.5,\n  \"longitude\": -51.95,\n  \"chief_complaint\": \"Queda de moto, dor no braço esquerdo\",\n  \"triage_protocol\": \"manchester\",\n  \"triage_color\": \"yellow\",\n  \"destination\": \"Hospital Bruno Born\",\n  \"notes\": \"Criado pela coleção do Postman.\",\n  \"recorded_at\": \"2026-12-07T10:20:00-03:00\",\n  \"assessments\": [\n    {\n      \"id\": \"{{assessmentId}}\",\n      \"measured_at\": \"2026-12-07T10:05:00-03:00\",\n      \"systolic_bp\": 130,\n      \"diastolic_bp\": 85,\n      \"heart_rate\": 98,\n      \"respiratory_rate\": 18,\n      \"spo2\": 97,\n      \"temperature\": 36.5,\n      \"blood_glucose\": 110,\n      \"pain_score\": 7,\n      \"glasgow_eye\": 4,\n      \"glasgow_verbal\": 5,\n      \"glasgow_motor\": 6,\n      \"notes\": \"Consciente e orientada.\"\n    }\n  ],\n  \"medication_administrations\": [\n    {\n      \"id\": \"{{administrationId}}\",\n      \"medication_id\": \"{{medicationId}}\",\n      \"administered_at\": \"2026-12-07T10:10:00-03:00\",\n      \"dose\": 1,\n      \"dose_unit\": \"g\",\n      \"route\": \"intravenous\",\n      \"notes\": \"Analgesia.\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 8/15 — Listar atendimentos: o novo aparece",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"contém o registro {{encounterId}}\", () => pm.expect(pm.response.json().map(x => x.id)).to.include(pm.collectionVariables.get(\"encounterId\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/atendimento",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "atendimento"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 15 — Listar prontuários: o novo aparece",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"contém o registro {{recordId}}\", () => pm.expect(pm.response.json().map(x => x.id)).to.include(pm.collectionVariables.get(\"recordId\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/prontuario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "prontuario"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 16 — Gerar a ficha (PDF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"é PDF\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/pdf\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ficha/{{encounterId}}/pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ficha",
+                "{{encounterId}}",
+                "pdf"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 17 — Enviar a ficha por e-mail (paciente)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"para o paciente\", () => pm.expect(pm.response.json().to).to.eql(pm.variables.replaceIn(\"paciente.{{patientId}}@example.com\")));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ficha/{{encounterId}}/email",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ficha",
+                "{{encounterId}}",
+                "email"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Passo 17 — Mailpit: e-mail com a ficha",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"e-mail chegou com anexo\", () => { const m = pm.response.json().messages; pm.expect(m.length).to.be.above(0); pm.expect(m[0].Attachments).to.be.above(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{mailpitUrl}}/api/v1/search?query=to:paciente.{{patientId}}@example.com",
+              "host": [
+                "{{mailpitUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "to:paciente.{{patientId}}@example.com"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

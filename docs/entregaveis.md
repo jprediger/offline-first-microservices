@@ -115,6 +115,12 @@ Esqueleto de todos os componentes, sem regra de negócio.
 
 **Pronto quando:** o roteiro completo roda na VM do início ao fim sem intervenção manual além da prevista no passo 9.
 
+**Situação:**
+
+- Feito: [postman_collection.json](postman_collection.json) (todas as rotas dos três OpenAPI + pasta do roteiro; passa inteira no newman), [roteiro-testes.md](roteiro-testes.md), [arquitetura.png](arquitetura.png) (fonte em [arquitetura.mmd](arquitetura.mmd)) e a seção [Deploy na VM](../README.md#deploy-na-vm) do README.
+- Ensaio local (banco zerado com `docker compose down -v`): passos 1–17 ok.
+- Falta: o deploy na VM da Univates e o ensaio lá.
+
 ---
 
 ## Riscos já identificados

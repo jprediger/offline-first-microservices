@@ -21,6 +21,7 @@ Projeto desenvolvido como trabalho final da disciplina **Arquiteturas de Softwar
 - [Sincronização offline](#sincronização-offline)
 - [Padrões de projeto](#padrões-de-projeto)
 - [Como executar](#como-executar)
+- [Deploy na VM](#deploy-na-vm)
 - [Roteiro de testes](#roteiro-de-testes)
 - [Decisões de arquitetura](#decisões-de-arquitetura)
 
@@ -67,6 +68,8 @@ flowchart LR
     CLIENT -->|REST / HTTP| GW
     BROWSER["Navegador"] -->|HTTP| GW
 ```
+
+Versão em imagem: [docs/arquitetura.png](docs/arquitetura.png) (gerada de [docs/arquitetura.mmd](docs/arquitetura.mmd)).
 
 Princípios:
 
@@ -162,7 +165,8 @@ offline-first-microservices/
 │       └── 03_seed.sql          # profissionais e medicamentos iniciais
 │
 └── docs/
-    ├── arquitetura.png
+    ├── arquitetura.png          # gerada de arquitetura.mmd (mermaid-cli)
+    ├── arquitetura.mmd
     ├── postman_collection.json
     ├── entregaveis.md           # roadmap E0–E10
     ├── padroes-de-projeto.md    # plano dos padrões (GoF)
@@ -213,7 +217,7 @@ Gera a ficha de atendimento, envia por e-mail e recebe os logs gerados offline.
 | POST | `/log` | Sim | Recebe os logs de acesso registrados offline no cliente |
 | GET | `/log` | Sim | Lista `audit.access_log` para a tela de auditoria do portal (filtros e paginação) |
 
-> **Documentação completa das rotas:** `http://<gateway>/docs`, uma tela [Scalar](https://scalar.com) com os três serviços num seletor no topo. Faça `POST /auth/login` ali mesmo, cole o `access_token` em *Authentication* e teste as rotas protegidas pelo próprio gateway. Cada serviço gera o próprio OpenAPI (`auth`: `internal/apidocs/openapi.json`, escrito à mão; `clinical`: springdoc em `/v3/api-docs`; `document`: FastAPI em `/openapi.json`), e o gateway repassa em `/docs/openapi/{servico}.json`. A coleção do Postman fica em `docs/postman_collection.json`.
+> **Documentação completa das rotas:** `http://<gateway>/docs`, uma tela [Scalar](https://scalar.com) com os três serviços num seletor no topo. Faça `POST /auth/login` ali mesmo, cole o `access_token` em *Authentication* e teste as rotas protegidas pelo próprio gateway. Cada serviço gera o próprio OpenAPI (`auth`: `internal/apidocs/openapi.json`, escrito à mão; `clinical`: springdoc em `/v3/api-docs`; `document`: FastAPI em `/openapi.json`), e o gateway repassa em `/docs/openapi/{servico}.json`. A coleção do Postman fica em [`docs/postman_collection.json`](docs/postman_collection.json): importe no Postman e rode a coleção inteira (o login guarda o token; mude `baseUrl` para o IP da VM).
 
 ---
 
@@ -378,6 +382,8 @@ cp .env.example .env          # ajuste JWT_SECRET, senhas e SMTP
 docker compose up --build -d
 ```
 
+Passo a passo da VM (firewall, health, reset do banco): [Deploy na VM](#deploy-na-vm).
+
 | Recurso | URL |
 |---|---|
 | API (gateway) | `http://<ip-da-vm>/` |
@@ -393,7 +399,14 @@ docker compose logs -f auth clinical document
 Inserir dados direto no banco (passo 9 do roteiro):
 
 ```bash
-docker compose exec postgres psql -U $POSTGRES_USER -d medicalfield
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Coleção do Postman pela linha de comando (newman em Docker, com o stack no ar):
+
+```bash
+docker run --rm --network host -v "$PWD/docs":/etc/newman postman/newman run postman_collection.json
+# em outra máquina: --env-var baseUrl=http://<ip-da-vm> --env-var mailpitUrl=http://<ip-da-vm>:8025
 ```
 
 ### Testes automatizados
@@ -427,6 +440,45 @@ Instruções em [`apps/client/README.md`](apps/client/README.md). O cliente prec
 
 ---
 
+## Deploy na VM
+
+Na VM da Univates (Linux), com acesso SSH:
+
+1. **Pré-requisitos:** Docker Engine com o plugin compose (`docker compose version`) e git.
+2. **Código e segredos:**
+
+   ```bash
+   git clone https://github.com/<usuario>/offline-first-microservices.git
+   cd offline-first-microservices
+   cp .env.example .env
+   ```
+
+   No `.env`: troque `POSTGRES_PASSWORD` e `JWT_SECRET` (`openssl rand -base64 48`) e descomente `COMPOSE_FILE=docker-compose.yml`.
+   Essa linha faz o compose ignorar o `docker-compose.override.yml`, que é só de desenvolvimento (publica o Postgres na porta 5432 do host). Sem ela, use `docker compose -f docker-compose.yml ...` em todos os comandos.
+3. **Subir:** `docker compose up -d --build` (a primeira vez demora: compila Go, Java e o portal). Todos os serviços têm `restart: unless-stopped`, então voltam sozinhos depois de um reboot da VM.
+4. **Firewall:** liberar a entrada TCP **80** (gateway: API, portal e `/docs`) e **8025** (Mailpit). Ex.: `sudo ufw allow 80/tcp && sudo ufw allow 8025/tcp`. Nenhuma outra porta é publicada.
+5. **Conferir:**
+
+   ```bash
+   docker compose ps                     # todos "Up" (postgres "healthy")
+   curl http://localhost/health/auth http://localhost/health/clinical http://localhost/health/document
+   ```
+
+   De fora: `http://<ip-da-vm>/` (portal), `http://<ip-da-vm>/docs` (Scalar) e `http://<ip-da-vm>:8025` (Mailpit). A coleção do Postman roda contra a VM com `baseUrl=http://<ip-da-vm>`.
+6. **Zerar o banco** (volta só para o seed; apaga tudo que foi cadastrado):
+
+   ```bash
+   docker compose down -v && docker compose up -d --build
+   ```
+
+7. **Atualizar o código:** `git pull && docker compose up -d --build` (e `docker compose restart gateway` se algum serviço for recriado sozinho).
+
+O client não vai para a VM: roda no notebook com `API_BASE_URL=http://<ip-da-vm>` ([apps/client/README.md](apps/client/README.md)).
+
+> As senhas do seed (`db/init/03_seed.sql`) são de desenvolvimento e ficam no repositório. Na VM elas servem para a demonstração; não use a VM com dados reais.
+
+---
+
 ## Roteiro de testes
 
 | # | Aplicação | Ação |
@@ -449,7 +501,7 @@ Instruções em [`apps/client/README.md`](apps/client/README.md). O cliente prec
 | 16 | Portal | Gerar a ficha de atendimento (PDF) |
 | 17 | Portal / Mailpit | Mostrar o e-mail enviado com a ficha em anexo |
 
-O detalhamento de cada passo fica em `docs/roteiro-testes.md`.
+O detalhamento de cada passo (cliques, comando do passo 9, resultado esperado e problemas comuns) fica em [docs/roteiro-testes.md](docs/roteiro-testes.md).
 
 ---
 
