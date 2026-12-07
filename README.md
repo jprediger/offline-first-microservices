@@ -152,7 +152,9 @@ offline-first-microservices/
 │   └── shared/                  # tipos TS, cliente HTTP, validações, auth
 │
 ├── gateway/
-│   └── nginx.conf
+│   ├── nginx.conf
+│   ├── Dockerfile               # nginx + Scalar (bundle com versão e checksum fixos)
+│   └── docs/index.html          # página /docs (Scalar com os três OpenAPI)
 │
 ├── proto/                       # contratos gRPC compartilhados
 │   └── clinical.proto
@@ -165,7 +167,6 @@ offline-first-microservices/
 │
 └── docs/
     ├── arquitetura.png
-    ├── api/                     # OpenAPI de cada serviço
     ├── postman_collection.json
     ├── entregaveis.md           # roadmap E0–E10
     ├── padroes-de-projeto.md    # plano dos padrões (GoF)
@@ -217,7 +218,7 @@ Gera a ficha de atendimento, envia por e-mail e recebe os logs gerados offline.
 | POST | `/ficha/{id}/email` | Sim | Envia a ficha em anexo por e-mail (paciente ou familiar) |
 | POST | `/log` | Sim | Recebe os logs de acesso registrados offline no cliente |
 
-> A documentação completa das rotas (OpenAPI) fica em `docs/api/`, e a coleção do Postman em `docs/postman_collection.json`.
+> **Documentação completa das rotas:** `http://<gateway>/docs`, uma tela [Scalar](https://scalar.com) com os três serviços num seletor no topo. Faça `POST /auth/login` ali mesmo, cole o `access_token` em *Authentication* e teste as rotas protegidas pelo próprio gateway. Cada serviço gera o próprio OpenAPI (`auth`: `internal/apidocs/openapi.json`, escrito à mão; `clinical`: springdoc em `/v3/api-docs`; `document`: FastAPI em `/openapi.json`), e o gateway repassa em `/docs/openapi/{servico}.json`. A coleção do Postman fica em `docs/postman_collection.json`.
 
 ---
 

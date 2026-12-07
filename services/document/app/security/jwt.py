@@ -9,8 +9,18 @@ from typing import Annotated
 
 import jwt
 from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 ISSUER = "medicalfield-auth"
+
+# Só para o OpenAPI: declara o esquema bearerAuth nas rotas que usam CurrentProfessional
+# (o cadeado no Scalar). A leitura e as mensagens de erro continuam em current_professional.
+_bearer_scheme = HTTPBearer(
+    scheme_name="bearerAuth",
+    bearerFormat="JWT",
+    description="Token de `POST /auth/login`, sem o prefixo Bearer",
+    auto_error=False,
+)
 
 
 class InvalidToken(Exception):
@@ -62,7 +72,10 @@ def bearer_token(header: str | None) -> str | None:
     return token
 
 
-def current_professional(request: Request) -> Professional:
+def current_professional(
+    request: Request,
+    _: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+) -> Professional:
     """Elo JWT como dependência por rota: /health fica de fora sem lista de exceções.
 
     Barra com 401 ou grava o registro em request.state.professional_id, que o

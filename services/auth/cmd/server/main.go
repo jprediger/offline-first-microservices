@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/medicalfield/offline-first-microservices/services/auth/internal/apidocs"
 	"github.com/medicalfield/offline-first-microservices/services/auth/internal/audit"
 	"github.com/medicalfield/offline-first-microservices/services/auth/internal/config"
 	"github.com/medicalfield/offline-first-microservices/services/auth/internal/handler"
@@ -92,15 +93,31 @@ func main() {
 // e o AccessLog fica antes do JWT para os 401 também irem para a auditoria.
 // O elo JWT fica por rota: /health e POST /auth/login ficam de fora sem lista de exceções.
 func routes(store handler.ProfessionalStore, tokens *token.Manager, sink audit.Sink) http.Handler {
-	requireJWT := middleware.RequireJWT(tokens)
-
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", handler.Health)
-	mux.Handle("POST /auth/login", handler.NewLogin(store, tokens))
-	mux.Handle("GET /profissional", requireJWT(handler.NewProfessionals(store)))
+	for _, r := range apiRoutes(store, tokens) {
+		mux.Handle(r.pattern, r.handler)
+	}
+	// O próprio OpenAPI fica fora de apiRoutes: não é uma rota documentada nele.
+	mux.HandleFunc("GET /openapi.json", apidocs.Handler)
 
 	return middleware.Chain(mux,
 		middleware.RequestID,
 		middleware.AccessLog(serviceName, sink),
 	)
+}
+
+type route struct {
+	pattern string // "MÉTODO /caminho", no formato do http.ServeMux
+	handler http.Handler
+}
+
+// apiRoutes são as rotas da API. Cada uma precisa estar em internal/apidocs/openapi.json
+// (TestOpenAPIMatchesRoutes confere nos dois sentidos).
+func apiRoutes(store handler.ProfessionalStore, tokens *token.Manager) []route {
+	requireJWT := middleware.RequireJWT(tokens)
+	return []route{
+		{"GET /health", http.HandlerFunc(handler.Health)},
+		{"POST /auth/login", handler.NewLogin(store, tokens)},
+		{"GET /profissional", requireJWT(handler.NewProfessionals(store))},
+	}
 }

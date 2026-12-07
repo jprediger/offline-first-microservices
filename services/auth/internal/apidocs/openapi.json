@@ -1,0 +1,210 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "auth",
+    "version": "0.1.0",
+    "description": "Autenticação dos profissionais do MedicalField e emissão do JWT (HS256) aceito por todos os serviços. Faça `POST /auth/login`, copie o `access_token` e use-o como Bearer nas rotas protegidas de auth, clinical e document."
+  },
+  "servers": [{ "url": "/", "description": "API Gateway" }],
+  "tags": [
+    { "name": "auth", "description": "Login e emissão do token." },
+    { "name": "profissional", "description": "Profissionais cadastrados." },
+    { "name": "health" }
+  ],
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "tags": ["auth"],
+        "summary": "Login do profissional",
+        "description": "Troca registro e senha por um JWT. O registro é normalizado para maiúsculas (`crm12345` também entra). Registro inexistente, senha errada e profissional inativo dão a mesma resposta 401, para não revelar quais registros existem.",
+        "operationId": "login",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Autenticado. A resposta vem com `Cache-Control: no-store`.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LoginResponse" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": {
+            "description": "Registro ou senha inválidos, ou profissional inativo",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "invalid registration or password" }
+              }
+            }
+          },
+          "413": {
+            "description": "Corpo maior que 4 KiB",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/profissional": {
+      "get": {
+        "tags": ["profissional"],
+        "summary": "Lista os profissionais ativos",
+        "operationId": "listProfessionals",
+        "responses": {
+          "200": {
+            "description": "Profissionais ativos (lista vazia sai como `[]`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/Professional" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": ["health"],
+        "summary": "Health check",
+        "description": "Pública. Pelo gateway: `GET /health/auth`.",
+        "operationId": "health",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Serviço de pé",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Health" },
+                "example": { "status": "ok", "service": "auth" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "security": [{ "bearerAuth": [] }],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Token de `POST /auth/login`, sem o prefixo Bearer"
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "JSON inválido, campos obrigatórios ausentes ou registro inválido",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "registration and password are required" }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Token ausente, inválido ou expirado",
+        "headers": {
+          "WWW-Authenticate": { "schema": { "type": "string" }, "example": "Bearer realm=\"medicalfield\"" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "missing bearer token" }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Erro interno",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "internal error" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "LoginRequest": {
+        "type": "object",
+        "required": ["registration", "password"],
+        "properties": {
+          "registration": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "CRM, COREN ou id de socorrista/equipe",
+            "examples": ["CRM12345"]
+          },
+          "password": { "type": "string", "format": "password" }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": ["access_token", "token_type", "expires_in", "professional"],
+        "properties": {
+          "access_token": { "type": "string", "description": "JWT HS256, issuer `medicalfield-auth`" },
+          "token_type": { "type": "string", "const": "Bearer" },
+          "expires_in": { "type": "integer", "description": "Validade em segundos (JWT_TTL_HOURS, padrão 12 h)", "examples": [43200] },
+          "professional": { "$ref": "#/components/schemas/LoginProfessional" }
+        }
+      },
+      "LoginProfessional": {
+        "type": "object",
+        "required": ["id", "registration", "registration_type", "name", "role"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "registration": { "type": "string", "examples": ["CRM12345"] },
+          "registration_type": { "$ref": "#/components/schemas/RegistrationType" },
+          "name": { "type": "string" },
+          "role": { "$ref": "#/components/schemas/Role" }
+        }
+      },
+      "Professional": {
+        "type": "object",
+        "required": ["id", "registration", "registration_type", "name", "email", "role", "active"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "registration": { "type": "string", "examples": ["CRM12345"] },
+          "registration_type": { "$ref": "#/components/schemas/RegistrationType" },
+          "name": { "type": "string" },
+          "email": { "type": ["string", "null"], "format": "email" },
+          "role": { "$ref": "#/components/schemas/Role" },
+          "active": { "type": "boolean" }
+        }
+      },
+      "RegistrationType": { "type": "string", "enum": ["crm", "coren", "rescuer", "staff"] },
+      "Role": { "type": "string", "enum": ["physician", "nurse", "rescuer", "admin"] },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string" },
+          "service": { "type": "string" }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string", "description": "Mensagem genérica do erro" }
+        }
+      }
+    }
+  }
+}

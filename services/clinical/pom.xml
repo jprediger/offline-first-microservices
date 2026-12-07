@@ -20,6 +20,8 @@
     <properties>
         <java.version>21</java.version>
         <java-jwt.version>4.5.0</java-jwt.version>
+        <!-- A linha 3.1.x do springdoc é a feita para o Spring Boot 4.1 (a 3.2.x pede o Boot 4.2). -->
+        <springdoc.version>3.1.1</springdoc.version>
     </properties>
 
     <dependencies>
@@ -42,6 +44,12 @@
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
+        </dependency>
+        <!-- OpenAPI gerado do código em /v3/api-docs (sem UI: a documentação é o Scalar do gateway). -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+            <version>${springdoc.version}</version>
         </dependency>
         <!-- E6: Spring gRPC (servidor ClinicalService + interceptors) -->
 

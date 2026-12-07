@@ -111,7 +111,7 @@ Esqueleto de todos os componentes, sem regra de negócio.
 
 ## E10 — Documentação, Postman e deploy na VM
 
-- OpenAPI de cada serviço em `docs/api/`, `docs/postman_collection.json`
+- Documentação das rotas no Scalar do gateway (`/docs`, atualizada junto com cada rota nova ou alterada), `docs/postman_collection.json`
 - `docs/roteiro-testes.md`, `docs/arquitetura.png`
 - Deploy na VM da Univates e ensaio do roteiro completo (passos 1–17)
 

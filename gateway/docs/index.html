@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MedicalField · Documentação da API</title>
+</head>
+<body>
+  <div id="app"></div>
+  <script src="/docs/scalar.js"></script>
+  <script>
+    // Um documento OpenAPI por serviço, todos lidos pelo gateway (ver gateway/nginx.conf).
+    // O seletor no topo troca entre eles; o "Testar" chama o próprio gateway.
+    Scalar.createApiReference('#app', {
+      sources: [
+        { title: 'auth (Go)', slug: 'auth', url: '/docs/openapi/auth.json', default: true },
+        { title: 'clinical (Java)', slug: 'clinical', url: '/docs/openapi/clinical.json' },
+        { title: 'document (Python)', slug: 'document', url: '/docs/openapi/document.json' },
+      ],
+      // O token de POST /auth/login fica salvo no navegador e vale para os três serviços.
+      authentication: { preferredSecurityScheme: 'bearerAuth' },
+      persistAuth: true,
+      // Nada sai da rede da apresentação: sem telemetria nem recursos de IA do Scalar.
+      telemetry: false,
+      agent: { disabled: true },
+      mcp: { disabled: true },
+      showDeveloperTools: 'never',
+      hideClientButton: true,   // o botão abriria o spec no client.scalar.com
+    })
+  </script>
+</body>
+</html>

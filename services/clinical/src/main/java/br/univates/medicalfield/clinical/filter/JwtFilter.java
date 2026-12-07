@@ -24,8 +24,8 @@ import jakarta.servlet.http.HttpServletResponse;
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
 public class JwtFilter extends OncePerRequestFilter {
 
-    /** Rotas sem token. Todo o resto do clinical é autenticado. */
-    private static final Set<String> PUBLIC_PATHS = Set.of("/health");
+    /** Rotas sem token (health e o OpenAPI lido pelo Scalar). Todo o resto do clinical é autenticado. */
+    public static final Set<String> PUBLIC_PATHS = Set.of("/health", "/v3/api-docs");
 
     private final JwtValidator validator;
 
