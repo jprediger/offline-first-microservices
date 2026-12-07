@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
+import br.univates.medicalfield.clinical.sync.strategy.Syncable;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.annotation.JsonNaming;
 
@@ -28,5 +29,5 @@ public record Patient(
         OffsetDateTime modifiedAt,
         String modifiedBy,
         OffsetDateTime createdAt,
-        String createdBy) {
+        String createdBy) implements Syncable {
 }

@@ -26,7 +26,9 @@ services:
     restart: unless-stopped
 
   clinical:
-    build: ./services/clinical
+    build:
+      context: .                       # precisa de proto/ no contexto
+      dockerfile: services/clinical/Dockerfile
     environment:
       <<: *jwt-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}?currentSchema=clinical,audit
@@ -34,6 +36,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       SERVER_PORT: "8080"
       GRPC_PORT: "9090"
+      SYNC_STRATEGY: ${SYNC_STRATEGY:-last-write-wins}
     depends_on:
       postgres: { condition: service_healthy }
     restart: unless-stopped

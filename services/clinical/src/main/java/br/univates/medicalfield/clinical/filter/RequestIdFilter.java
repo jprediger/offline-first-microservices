@@ -28,13 +28,15 @@ public class RequestIdFilter extends OncePerRequestFilter {
     /** Mesma regra do auth: 1 a 128 caracteres seguros para log e header. */
     private static final Pattern SAFE = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
 
+    /** O id recebido, se for seguro; senão um UUID v4 novo. Também usado pelo interceptor gRPC. */
+    public static String accept(String incoming) {
+        return incoming != null && SAFE.matcher(incoming).matches() ? incoming : UUID.randomUUID().toString();
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
-        String id = req.getHeader(HEADER);
-        if (id == null || !SAFE.matcher(id).matches()) {
-            id = UUID.randomUUID().toString();
-        }
+        String id = accept(req.getHeader(HEADER));
         req.setAttribute(ATTRIBUTE, id);
         res.setHeader(HEADER, id);
         chain.doFilter(req, res);

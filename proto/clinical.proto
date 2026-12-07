@@ -1,10 +1,15 @@
 syntax = "proto3";
 
 // Contrato interno Document -> Clinical.
-// O mesmo arquivo gera o código em Java (clinical) e em Python (document).
+// O mesmo arquivo gera o código em Java (clinical, protobuf-maven-plugin) e em
+// Python (document, grpc_tools.protoc).
 // Metadata esperados em toda chamada:
 //   authorization: Bearer <jwt>
-//   x-request-id:  <uuid>
+//   x-request-id:  <id da requisição original, para correlacionar os logs>
+//
+// Convenções: horários em ISO-8601 com fuso; decimais (temperatura, dose,
+// coordenadas) como texto, para não perder precisão; string vazia = sem valor;
+// inteiros opcionais com "optional" (has_xxx() diz se vieram).
 
 package medicalfield.clinical.v1;
 
@@ -13,6 +18,7 @@ option java_package = "br.univates.medicalfield.clinical.grpc.v1";
 
 service ClinicalService {
   // Atendimento completo, usado para montar a ficha (PDF).
+  // Erros: INVALID_ARGUMENT (id não é UUID), NOT_FOUND, UNAUTHENTICATED.
   rpc GetEncounterDetails (EncounterRequest) returns (EncounterDetails);
 }
 
@@ -20,15 +26,77 @@ message EncounterRequest {
   string encounter_id = 1;  // UUID
 }
 
-// Campos detalhados no E6, junto com a modelagem do E1.
 message EncounterDetails {
   string encounter_id = 1;
   Patient patient = 2;
-  string started_at = 3;       // ISO-8601
-  string professional_id = 4;
+  string started_at = 3;
+  string professional_id = 4;   // registro de quem atendeu (CRM, COREN, socorrista)
+  string location = 5;
+  string latitude = 6;
+  string longitude = 7;
+  string chief_complaint = 8;
+  string triage_protocol = 9;   // manchester ou start
+  string triage_color = 10;
+  string destination = 11;
+  string notes = 12;
+  string corrects_id = 13;      // atendimento que este corrige
+  string recorded_at = 14;
+  string received_at = 15;
+  repeated Assessment assessments = 16;
+  repeated MedicationAdministration medication_administrations = 17;
+  MedicalRecord medical_record = 18;  // ausente se a pessoa não tem prontuário
 }
 
 message Patient {
   string id = 1;
   string name = 2;
+  string birth_date = 3;        // YYYY-MM-DD
+  optional int32 estimated_age = 4;
+  string sex = 5;               // male, female ou unknown
+  string cpf = 6;
+  string cns = 7;
+  string phone = 8;
+  string email = 9;             // destino padrão da ficha por e-mail
+  string emergency_contact_name = 10;
+  string emergency_contact_phone = 11;
+}
+
+message MedicalRecord {
+  string blood_type = 1;
+  repeated string allergies = 2;
+  repeated string comorbidities = 3;
+  repeated string continuous_medications = 4;
+  string notes = 5;
+}
+
+// Sinais vitais e Escala de Glasgow num instante.
+message Assessment {
+  string id = 1;
+  string measured_at = 2;
+  string professional_id = 3;
+  optional int32 systolic_bp = 4;
+  optional int32 diastolic_bp = 5;
+  optional int32 heart_rate = 6;
+  optional int32 respiratory_rate = 7;
+  optional int32 spo2 = 8;
+  string temperature = 9;
+  optional int32 blood_glucose = 10;
+  optional int32 pain_score = 11;
+  optional int32 glasgow_eye = 12;
+  optional int32 glasgow_verbal = 13;
+  optional int32 glasgow_motor = 14;
+  optional int32 glasgow_total = 15;
+  string notes = 16;
+}
+
+message MedicationAdministration {
+  string id = 1;
+  string medication_id = 2;
+  string medication_name = 3;
+  string administered_at = 4;
+  string dose = 5;
+  string dose_unit = 6;
+  string route = 7;
+  string professional_id = 8;
+  string notes = 9;
 }

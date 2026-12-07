@@ -58,7 +58,7 @@ public class JwtFilter extends OncePerRequestFilter {
     }
 
     /** Extrai o token; o esquema "Bearer" é case-insensitive (RFC 6750). */
-    static String bearerToken(String header) {
+    public static String bearerToken(String header) {
         if (header == null) {
             return null;
         }
