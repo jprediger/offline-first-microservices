@@ -81,7 +81,7 @@ Princípios:
 
 | Componente | Tecnologia | Papel |
 |---|---|---|
-| `auth` | **Go** (chi/gin, golang-jwt, bcrypt, pgx) | Autenticação e emissão de JWT |
+| `auth` | **Go** (net/http da stdlib, golang-jwt, bcrypt, pgx) | Autenticação e emissão de JWT |
 | `clinical` | **Java 21 / Spring Boot** | Domínio clínico e sincronização |
 | `document` | **Python / FastAPI** (WeasyPrint/ReportLab, smtplib) | Ficha de atendimento em PDF, e-mail, logs offline |
 | `gateway` | **Nginx** | API Gateway / proxy reverso |
