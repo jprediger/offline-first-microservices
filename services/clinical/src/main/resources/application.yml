@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: clinical
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/medicalfield?currentSchema=clinical,audit}
+    username: ${SPRING_DATASOURCE_USERNAME:medicalfield}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none        # o schema é criado por db/init, não pelo Hibernate
+    properties:
+      hibernate:
+        default_schema: clinical
+
+server:
+  port: ${SERVER_PORT:8080}
+
+medicalfield:
+  jwt-secret: ${JWT_SECRET:}
+  grpc-port: ${GRPC_PORT:9090}
