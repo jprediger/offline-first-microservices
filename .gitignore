@@ -1,1 +1,31 @@
+# Segredos
 .env
+
+# Node
+node_modules/
+dist/
+dev-dist/
+*.tsbuildinfo
+
+# Java
+target/
+*.class
+
+# Go
+services/auth/bin/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Código gerado a partir do proto
+services/document/app/grpc_client/generated/
+
+# IDE / SO
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

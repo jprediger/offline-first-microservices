@@ -1,41 +1,88 @@
+# MedicalField: backend + portal admin.
+# O client (PWA do socorrista) roda fora do compose. Veja apps/client/README.md.
+#
+# Só o gateway e a UI do Mailpit ficam expostos para fora da VM.
 
-# Todo
+x-jwt-env: &jwt-env
+  JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
 
 services:
   gateway:
-    image: nginx:alpine
-    ports: ["80:80"]
+    image: nginx:1.29-alpine
+    ports: ["${GATEWAY_PORT:-80}:80"]
     volumes: ["./gateway/nginx.conf:/etc/nginx/nginx.conf:ro"]
     depends_on: [auth, clinical, document, admin]
+    restart: unless-stopped
 
   auth:
-
-
+    build: ./services/auth
+    environment:
+      <<: *jwt-env
+      JWT_TTL_HOURS: ${JWT_TTL_HOURS:-12}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?search_path=auth,audit
+      PORT: "8080"
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
 
   clinical:
-
-
+    build: ./services/clinical
+    environment:
+      <<: *jwt-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}?currentSchema=clinical,audit
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SERVER_PORT: "8080"
+      GRPC_PORT: "9090"
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
 
   document:
-
+    build:
+      context: .                       # precisa de proto/ no contexto
+      dockerfile: services/document/Dockerfile
+    environment:
+      <<: *jwt-env
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      CLINICAL_GRPC_TARGET: clinical:9090
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-medicalfield@localhost}
+    depends_on:
+      postgres: { condition: service_healthy }
+      mailpit: { condition: service_started }
+    restart: unless-stopped
 
   admin:
-
+    build:
+      context: .                       # precisa de packages/shared no contexto
+      dockerfile: apps/admin/Dockerfile
+    restart: unless-stopped
 
   postgres:
-    image: postgres:16
-    env_file: .env
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:-medicalfield}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./db/init:/docker-entrypoint-initdb.d   # cria schemas/tabelas + seed
+      - ./db/init:/docker-entrypoint-initdb.d:ro   # schemas, tabelas e seed
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
-      interval: 5s-
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
 
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["${MAILPIT_UI_PORT:-8025}:8025"]   # UI web; SMTP (1025) só na rede interna
+    restart: unless-stopped
 
 volumes:
   pgdata:
-
 
 networks:
   default:
