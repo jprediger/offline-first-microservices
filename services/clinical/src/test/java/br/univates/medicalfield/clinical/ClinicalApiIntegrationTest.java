@@ -163,6 +163,14 @@ class ClinicalApiIntegrationTest {
         assertThat(e.get("medication_administrations").get(0).get("medication_name").asString()).isNotBlank();
         assertThat(e.get("medication_administrations").get(0).get("dose").decimalValue()).isEqualByComparingTo("1.5");
 
+        // dados da ficha (rota interna usada pelo document)
+        Response report = call("GET", "/interno/ficha/" + e.get("id").asString(), null);
+        assertThat(report.status()).isEqualTo(200);
+        assertThat(report.body().at("/encounter/assessments/0/glasgow_total").asInt()).isEqualTo(14);
+        assertThat(report.body().at("/patient/name").asString()).isEqualTo("Paciente de Teste");
+        assertThat(report.body().at("/medical_record/blood_type").asString()).isEqualTo("AB-");
+        assertThat(call("GET", "/interno/ficha/" + UUID.randomUUID(), null).status()).isEqualTo(404);
+
         // listagens
         Response byPatient = call("GET", "/atendimento/" + patientId, null);
         assertThat(byPatient.status()).isEqualTo(200);

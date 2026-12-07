@@ -1,0 +1,5 @@
+# Ajustes de desenvolvimento local. O compose lê este arquivo sozinho junto com o docker-compose.yml.
+# Expõe o Postgres só no 127.0.0.1 (DBeaver, psql), nunca para a rede.
+services:
+  postgres:
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]

@@ -9,6 +9,7 @@
     "dev:admin": "npm run dev -w @medicalfield/admin",
     "dev:client": "npm run dev -w @medicalfield/client",
     "build": "npm run build -w @medicalfield/admin -w @medicalfield/client",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
   }
 }

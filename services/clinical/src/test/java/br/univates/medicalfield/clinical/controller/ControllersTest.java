@@ -74,7 +74,7 @@ class ControllersTest {
     @Test
     void listMedicationsInSnakeCase() throws Exception {
         when(medications.findAllActive()).thenReturn(List.of(
-                new Medication(UUID.randomUUID(), "Adrenalina", "epinefrina", "Ampola 1 mg/mL", "intravenous", true)));
+                new Medication(UUID.randomUUID(), "Adrenalina", "epinefrina", "Ampola 1 mg/mL", "intravenous")));
 
         mvc.perform(authed(get("/medicamento")))
                 .andExpect(status().isOk())

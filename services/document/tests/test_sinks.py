@@ -5,7 +5,7 @@ import threading
 import time
 
 from app.audit.entry import AccessLogEntry
-from app.audit.sinks import MultiSink, PostgresSink, StdoutSink
+from app.audit.sinks import AsyncSink, MultiSink, PostgresSink, StdoutSink
 
 
 def sample(professional_id: str | None = "CRM12345") -> AccessLogEntry:
@@ -68,12 +68,11 @@ class FakeConn:
         self.closed = True
 
 
-def test_postgres_sink_inserts_contract_fields_and_drains_on_close():
+def test_postgres_sink_inserts_contract_fields():
     calls = []
-    sink = PostgresSink(lambda: FakeConn(calls), capacity=8)
+    sink = PostgresSink(lambda: FakeConn(calls))
     sink.write(sample())
     sink.write(sample(None))
-    sink.close()
     assert len(calls) == 2
     ts, service, source, ip, prof, method, route, status, duration, req = calls[0]
     assert ts == dt.datetime(2026, 11, 29, 17, 0, 0, 123000, tzinfo=dt.UTC)  # milissegundos
@@ -81,19 +80,6 @@ def test_postgres_sink_inserts_contract_fields_and_drains_on_close():
         "document", "server", "10.0.0.15", "CRM12345", "GET", "/ficha/x/pdf", 200, 42, "req-1",
     )
     assert calls[1][4] is None
-
-
-def test_postgres_sink_never_blocks_and_drops_when_full():
-    calls, gate = [], threading.Event()
-    sink = PostgresSink(lambda: FakeConn(calls, gate=gate), capacity=1)
-    start = time.monotonic()
-    for _ in range(10):
-        sink.write(sample())
-    assert time.monotonic() - start < 1
-    gate.set()
-    sink.close()
-    assert sink.dropped > 0
-    assert len(calls) + sink.dropped == 10
 
 
 def test_postgres_sink_reconnects_after_error():
@@ -104,22 +90,68 @@ def test_postgres_sink_reconnects_after_error():
         conns.append(conn)
         return conn
 
-    sink = PostgresSink(connect, capacity=8)
+    sink = PostgresSink(connect)
+    try:
+        sink.write(sample())
+    except RuntimeError:
+        pass  # o erro sobe para quem decora (AsyncSink), que só registra
     sink.write(sample())
-    sink.write(sample())
-    sink.close()
     assert len(conns) == 2 and conns[0].closed
     assert len(calls) == 1
 
 
-def test_postgres_sink_write_after_close_is_ignored():
-    calls = []
-    sink = PostgresSink(lambda: FakeConn(calls), capacity=2)
+class Recording:
+    def __init__(self, gate=None, fail=False):
+        self.entries, self.gate, self.fail, self.closed = [], gate, fail, False
+
+    def write(self, entry):
+        if self.gate is not None:
+            self.gate.wait(5)
+        if self.fail:
+            raise RuntimeError("db down")
+        self.entries.append(entry)
+
+    def close(self):
+        self.closed = True
+
+
+def test_async_sink_decorates_any_sink_and_drains_on_close():
+    inner = Recording()
+    sink = AsyncSink(inner, capacity=8)
+    sink.write(sample())
+    sink.write(sample(None))
+    sink.close()
+    assert [e.professional_id for e in inner.entries] == ["CRM12345", None]
+    assert inner.closed  # fecha o decorado depois de esvaziar a fila
+
+
+def test_async_sink_never_blocks_and_drops_when_full():
+    gate = threading.Event()
+    inner = Recording(gate=gate)
+    sink = AsyncSink(inner, capacity=1)
+    start = time.monotonic()
+    for _ in range(10):
+        sink.write(sample())
+    assert time.monotonic() - start < 1
+    gate.set()
+    sink.close()
+    assert sink.dropped > 0
+    assert len(inner.entries) + sink.dropped == 10
+
+
+def test_async_sink_survives_inner_errors():
+    sink = AsyncSink(Recording(fail=True), capacity=4)
+    sink.write(sample())
+    sink.close()  # não levanta: best-effort
+
+
+def test_async_sink_write_after_close_is_ignored():
+    inner = Recording()
+    sink = AsyncSink(inner, capacity=2)
     sink.close()
     sink.write(sample())
     sink.close()
-    assert calls == []
-
+    assert inner.entries == []
 
 def test_stdout_line_is_compact_like_other_services():
     out = io.StringIO()

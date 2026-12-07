@@ -30,7 +30,7 @@ Projeto desenvolvido como trabalho final da disciplina **Arquiteturas de Softwar
 
 Equipes de resgate prestam atendimento em locais onde a conexão com a internet é instável ou não existe. Durante o atendimento, é preciso registrar na hora os sinais vitais, a Escala de Glasgow, a triagem (Manchester / START) e os medicamentos administrados, tanto para evitar erros de medicação quanto para garantir a continuidade do cuidado na chegada ao hospital.
 
-Por isso o dispositivo do socorrista precisa **funcionar 100% offline** e **sincronizar** com o servidor central quando o sinal voltar, com **idempotência**, **rastreabilidade auditável** e **tratamento de conflitos**.
+Por isso o dispositivo do socorrista precisa **funcionar 100% offline** e **sincronizar** com o servidor central quando o sinal voltar, com **idempotência** e **rastreabilidade auditável**.
 
 ---
 
@@ -55,9 +55,9 @@ flowchart LR
 
         GW --> ADMIN
         GW -->|/auth/*| AUTH
-        GW -->|/pessoa /prontuario<br/>/atendimento /medicamento /sync| CLIN
+        GW -->|/pessoa /prontuario<br/>/atendimento /medicamento| CLIN
         GW -->|/ficha/* /log| DOC
-        DOC -->|gRPC| CLIN
+        DOC -->|REST interno| CLIN
         DOC --> MAIL
         AUTH --> PG
         CLIN --> PG
@@ -71,7 +71,7 @@ flowchart LR
 Princípios:
 
 - **Ponto de entrada único:** os GUIs e o Postman falam só com o **API Gateway** (Nginx). Os serviços e o banco não ficam expostos para fora da rede Docker.
-- **REST para fora, gRPC para dentro:** os clientes usam REST/JSON, e a comunicação interna entre serviços usa gRPC.
+- **REST em tudo:** os clientes usam REST/JSON pelo gateway, e a única chamada entre serviços (document → clinical) também é REST, direto pela rede Docker, numa rota interna que o gateway não expõe.
 - **Independência em tempo de execução:** cada serviço é um processo e um contêiner próprio, com um schema próprio no banco.
 - **Auditoria em todas as camadas:** todos os serviços registram cada requisição num formato único.
 
@@ -83,7 +83,7 @@ Princípios:
 |---|---|---|
 | `auth` | **Go** (net/http da stdlib, golang-jwt, bcrypt, pgx) | Autenticação e emissão de JWT |
 | `clinical` | **Java 21 / Spring Boot** (Spring MVC, JDBC com `JdbcClient`, java-jwt) | Domínio clínico e sincronização |
-| `document` | **Python / FastAPI** (WeasyPrint/ReportLab, smtplib) | Ficha de atendimento em PDF, e-mail, logs offline |
+| `document` | **Python / FastAPI** (ReportLab, httpx, smtplib) | Ficha de atendimento em PDF, e-mail, logs offline |
 | `gateway` | **Nginx** | API Gateway / proxy reverso |
 | `admin` | **React + TypeScript** | Portal administrativo (web) |
 | `client` | **PWA: React + TypeScript + Vite** (vite-plugin-pwa / Workbox) | Aplicação do socorrista, offline-first |
@@ -91,7 +91,6 @@ Princípios:
 | Banco local | **IndexedDB** via **Dexie.js** | Gravação offline no cliente |
 | E-mail (dev) | **Mailpit** | Captura dos e-mails enviados, com interface web |
 | Infraestrutura | **Docker + Docker Compose** | Execução na VM da Univates |
-| Contratos internos | **Protocol Buffers / gRPC** | Document → Clinical |
 
 ---
 
@@ -99,7 +98,7 @@ Princípios:
 
 Monorepo com o backend em `services/`, as interfaces em `apps/` e o código compartilhado em `packages/`.
 
-> **Convenção de idioma:** o código (identificadores, campos, classes, arquivos, valores de enum, campos do JSON e do proto) é sempre em **inglês**. Comentários, documentação e textos exibidos na interface ficam em **português**. As rotas da API seguem os nomes do enunciado (`/pessoa`, `/prontuario`, `/atendimento`...), e as rotas extras usam o mesmo padrão (`/profissional`, `/ficha`, `/sync`).
+> **Convenção de idioma:** o código (identificadores, campos, classes, arquivos, valores de enum, campos do JSON) é sempre em **inglês**. Comentários, documentação e textos exibidos na interface ficam em **português**. As rotas da API seguem os nomes do enunciado (`/pessoa`, `/prontuario`, `/atendimento`...), e as rotas extras usam o mesmo padrão (`/profissional`, `/ficha`).
 
 ```
 offline-first-microservices/
@@ -122,8 +121,7 @@ offline-first-microservices/
 │   │   ├── pom.xml
 │   │   └── src/main/java/.../
 │   │       ├── filter/          # AccessLogFilter, JwtFilter
-│   │       ├── grpc/            # servidor gRPC + interceptors
-│   │       ├── sync/strategy/   # estratégias de resolução de conflitos
+│   │       ├── audit/           # destinos do log (Decorator assíncrono + Composite)
 │   │       ├── repository/
 │   │       └── controller/
 │   │
@@ -132,9 +130,10 @@ offline-first-microservices/
 │       ├── requirements.txt
 │       └── app/
 │           ├── middleware/      # access log + validação JWT
-│           ├── grpc_client/     # cliente gRPC do clinical (Adapter)
+│           ├── clinical_client/ # chamada REST ao clinical (Adapter)
 │           ├── report/          # geração da ficha (PDF)
-│           └── mail/
+│           ├── mail/            # envio por SMTP
+│           └── logs/            # logs offline do client (POST /log)
 │
 ├── apps/                        # interfaces gráficas
 │   ├── admin/            # React, roda na VM (entra no compose)
@@ -155,9 +154,6 @@ offline-first-microservices/
 │   ├── nginx.conf
 │   ├── Dockerfile               # nginx + Scalar (bundle com versão e checksum fixos)
 │   └── docs/index.html          # página /docs (Scalar com os três OpenAPI)
-│
-├── proto/                       # contratos gRPC compartilhados
-│   └── clinical.proto
 │
 ├── db/
 │   └── init/
@@ -203,10 +199,8 @@ O núcleo do domínio: pessoas, prontuários, atendimentos, medicamentos e a sin
 | GET | `/atendimento` | Sim | Lista todos os atendimentos, do mais recente ao mais antigo (portal) |
 | GET | `/atendimento/{id}` | Sim | Lista os atendimentos de uma pessoa |
 | POST | `/atendimento` | Sim | Cadastra um atendimento |
-| GET | `/sync/pull` | Sim | Cliente baixa os dados de apoio atualizados |
-| POST | `/sync/push` | Sim | Cliente envia o lote de registros feitos offline |
 
-Também expõe o serviço gRPC `ClinicalService`, usado internamente pelo `document`.
+Também expõe `GET /interno/ficha/{id}` (atendimento, paciente e prontuário num JSON só), chamada só pelo `document` na rede Docker. O gateway não repassa `/interno`, então ela não é acessível de fora da VM, mas continua exigindo o JWT.
 
 ### `document` (Python / FastAPI)
 
@@ -217,6 +211,7 @@ Gera a ficha de atendimento, envia por e-mail e recebe os logs gerados offline.
 | GET | `/ficha/{id}/pdf` | Sim | Gera e baixa a ficha do atendimento `{id}` em PDF |
 | POST | `/ficha/{id}/email` | Sim | Envia a ficha em anexo por e-mail (paciente ou familiar) |
 | POST | `/log` | Sim | Recebe os logs de acesso registrados offline no cliente |
+| GET | `/log` | Sim | Lista `audit.access_log` para a tela de auditoria do portal (filtros e paginação) |
 
 > **Documentação completa das rotas:** `http://<gateway>/docs`, uma tela [Scalar](https://scalar.com) com os três serviços num seletor no topo. Faça `POST /auth/login` ali mesmo, cole o `access_token` em *Authentication* e teste as rotas protegidas pelo próprio gateway. Cada serviço gera o próprio OpenAPI (`auth`: `internal/apidocs/openapi.json`, escrito à mão; `clinical`: springdoc em `/v3/api-docs`; `document`: FastAPI em `/openapi.json`), e o gateway repassa em `/docs/openapi/{servico}.json`. A coleção do Postman fica em `docs/postman_collection.json`.
 
@@ -261,13 +256,7 @@ As inserções de dados de apoio, como novos medicamentos, são feitas direto no
 ## Comunicação
 
 - **Externa (GUIs e Postman → backend):** REST/JSON, sempre pelo gateway em `http://<ip-da-vm>/`.
-- **Interna (Document → Clinical):** gRPC, pela rede Docker (`clinical:9090`), com o contrato em `proto/clinical.proto`. O mesmo `.proto` gera o código em Java e em Python.
-
-```proto
-service ClinicalService {
-  rpc GetEncounterDetails (EncounterRequest) returns (EncounterDetails);
-}
-```
+- **Interna (Document → Clinical):** REST, pela rede Docker, em `GET http://clinical:8080/interno/ficha/{id}`. O `document` repassa o JWT do profissional e o `X-Request-ID`, então o `clinical` valida o token de novo e as duas pontas gravam o mesmo `request_id` na auditoria. Clinical fora do ar vira 503 no `document`; atendimento inexistente, 404.
 
 - Os serviços se encontram pelo **nome do serviço no Compose** (`http://clinical:8080`), sem IP fixo.
 - Só o **gateway** (porta 80) e a interface do **Mailpit** (porta 8025) são expostos para fora da VM.
@@ -279,7 +268,7 @@ service ClinicalService {
 - O `auth` emite um **JWT HS256** com o registro do profissional em `sub` (CRM, COREN ou ID de socorrista), `role`, `name`, `registration_type`, `iss = "medicalfield-auth"` e `exp`. Quem valida aceita **só HS256**, exige o issuer e o `exp`, e rejeita `alg: none`.
 - **Cada serviço valida o token sozinho**, com a mesma chave (`JWT_SECRET`), sem consultar o `auth` a cada requisição. Isso evita que o Auth vire um gargalo ou um ponto único de falha.
 - Todas as rotas exigem token, com exceção de `POST /auth/login`.
-- Nas chamadas gRPC, o token vai nos metadata (`authorization: Bearer ...`) e é validado por um interceptor.
+- Na chamada interna (document → clinical), o document repassa o mesmo `Authorization: Bearer ...` recebido, e o clinical valida como em qualquer outra rota.
 - No `clinical`, a validação usa filtros próprios (`OncePerRequestFilter`), sem Spring Security, na mesma ordem dos outros serviços.
 - **Validade:** 12 h (um turno, `JWT_TTL_HOURS`), sem refresh token. Offline, o client não valida o token: guarda o perfil do profissional e só usa o token no sync. Se ele tiver vencido, o client pede login de novo **sem mexer na fila**. Risco aceito: um dispositivo perdido fica com um token válido por até 12 h.
 
@@ -294,7 +283,7 @@ Atende ao requisito de rastreabilidade (LGPD e regulamentações de saúde).
 | Serviço | Implementação |
 |---|---|
 | auth (Go) | wrapper de `http.Handler` |
-| clinical (Java) | `OncePerRequestFilter` (HTTP) + `ServerInterceptor` (gRPC) |
+| clinical (Java) | `OncePerRequestFilter` |
 | document (Python) | `@app.middleware("http")` |
 
 **Contrato único de log** (detalhado em `docs/log-contract.md`):
@@ -317,7 +306,7 @@ Atende ao requisito de rastreabilidade (LGPD e regulamentações de saúde).
 Como os logs são unificados:
 
 1. **Destino único:** todos os serviços gravam na tabela `audit.access_log` do PostgreSQL.
-2. **Correlação:** o header `X-Request-ID` é lido ou gerado pelo middleware e repassado nas chamadas entre serviços, inclusive nos metadata gRPC.
+2. **Correlação:** o header `X-Request-ID` é lido ou gerado pelo middleware e repassado na chamada interna document → clinical, no mesmo header.
 3. **Logs do cliente offline:** são guardados no banco local e enviados via `POST /log`. Entram na mesma tabela com `source = "client"`.
 4. **Requisições não autenticadas também são registradas** (por exemplo, 401 com `professional_id = null`).
 5. **Extra:** cada serviço também imprime o log em JSON no stdout, para acompanhar ao vivo com `docker compose logs -f`.
@@ -331,7 +320,7 @@ Como os logs são unificados:
 | Schema | Dono | Conteúdo |
 |---|---|---|
 | `auth` | auth | profissionais, credenciais |
-| `clinical` | clinical | pessoas, prontuários, atendimentos, avaliações (sinais vitais e Glasgow), medicações administradas, medicamentos, controle do sync |
+| `clinical` | clinical | pessoas, prontuários, atendimentos, avaliações (sinais vitais e Glasgow), medicações administradas, medicamentos |
 | `audit` | compartilhado (só inserção) | `access_log` |
 
 **Cliente:** banco local embarcado no navegador (**IndexedDB**, acessado via **Dexie.js**), com as mesmas entidades clínicas e mais a tabela `outbox`. Um *service worker* mantém a interface em cache, então o app abre mesmo sem conexão.
@@ -342,12 +331,14 @@ A modelagem completa fica em `docs/modelagem-db.md`.
 
 ## Sincronização offline
 
-1. **IDs gerados no cliente:** todo registro criado no dispositivo recebe um **UUID**, e todo comando da fila tem um `commandId`. O `POST /sync/push` registra cada `commandId` processado (`clinical.processed_command`) e faz *upsert* pelo UUID do registro, então reenviar o mesmo lote **não duplica** os dados (**idempotência**).
-2. **Command:** toda gravação local gera, na mesma transação, um comando na fila `outbox` (`seq`, `commandId`, `operation`, `entity`, `entityId`, `payload`, `baseVersion`, `createdAt`, `status`, `attempts`). O `seq` garante a ordem pessoa → prontuário → atendimento.
+A sincronização fica **no client**. O backend não tem rota de sync: o client reenvia, na ordem, as mesmas requisições que faria online, para as rotas REST que já existem.
+
+1. **IDs gerados no cliente:** todo registro criado no dispositivo recebe um **UUID**, enviado no `id` de `POST /pessoa`, `/prontuario` e `/atendimento`. Se a requisição chegou mas a resposta se perdeu, o reenvio responde **409** (id já existe), e o client trata como "já foi". Reenviar a fila **não duplica** os dados (**idempotência**).
+2. **Command:** toda gravação local gera, na mesma transação, um comando na fila `outbox` (`seq`, `operation`, `entity`, `entityId`, `payload`, `createdAt`, `status`, `attempts`). O `seq` garante a ordem pessoa → prontuário → atendimento.
 3. **Observer:** a interface e o motor de sync observam o estado da conectividade. Na transição offline → online, o sync executa a fila; um novo aviso durante o envio não inicia outro sync.
-4. **Atendimento imutável:** o atendimento, as avaliações (sinais vitais, Glasgow) e as medicações administradas só recebem inserção. Uma correção é um registro novo que aponta para o anterior (`corrects_id`), como se faz em prontuário (Resolução CFM 1.638/2002). Por isso, conflito só existe em **pessoa** e **prontuário**.
-5. **Resolução de conflitos (Strategy):** cada pessoa e prontuário tem uma `version` controlada pelo servidor. Se a `baseVersion` enviada pelo client já não é a atual, a estratégia configurada decide: *last-write-wins* (padrão, sobre o horário de modificação corrigido pelo desvio de relógio do dispositivo) ou *server-wins*. Cada conflito fica registrado em `clinical.sync_conflict`.
-6. **Pull:** o `GET /sync/pull` traz para o cliente os dados novos ou alterados desde a última sincronização (por exemplo, medicamentos inseridos direto no banco).
+4. **Só inserção, sem conflito:** a API só cria registros (como pede o enunciado). O atendimento, as avaliações (sinais vitais, Glasgow) e as medicações administradas são imutáveis: uma correção é um registro novo que aponta para o anterior (`corrects_id`), como se faz em prontuário (Resolução CFM 1.638/2002). Sem alteração, não há conflito para resolver.
+5. **Desfecho por resposta:** 2xx ou 409 tira o comando da fila; 4xx de validação marca como falho (não trava a fila); erro de rede ou 5xx mantém para a próxima tentativa; 401 pede login de novo sem mexer na fila.
+6. **Dados de apoio:** no sync, o client baixa `GET /medicamento`, `GET /prontuario` e `GET /atendimento` (por exemplo, medicamentos inseridos direto no banco).
 
 ---
 
@@ -358,8 +349,8 @@ Seis padrões do catálogo GoF ([Refactoring.Guru](https://refactoring.guru/desi
 | Padrão | Onde | O que resolve |
 |---|---|---|
 | **Chain of Responsibility** | `middleware/` (Go, Python), `filter/` (Java) | Etapas access log → JWT → rota em cada serviço, e qualquer etapa pode barrar a requisição |
-| **Strategy** | `services/clinical/.../sync/strategy` | Regra de resolução de conflitos trocável por configuração |
-| **Adapter** | `services/document/app/grpc_client` | Traduz o gRPC para o formato que o gerador de PDF usa |
+| **Decorator** | `services/clinical/.../audit/AsyncAccessLogSink`, `services/document/app/audit/sinks.py` (`AsyncSink`) | Põe a gravação do log de acesso no banco numa fila assíncrona sem mudar o INSERT: a requisição nunca espera a auditoria |
+| **Adapter** | `services/document/app/clinical_client` | Traduz o JSON da rota interna do clinical para os tipos que o gerador de PDF usa |
 | **Observer** | `apps/client/src/sync` | A mudança de conexão avisa a tela e dispara o sync |
 | **Command** | `apps/client/src/sync/commands` | Cada operação offline vira um objeto na fila (tabela `outbox`), executado no sync |
 | **Facade** | `apps/client/src/data` | A tela chama um método só, e o banco local, a fila e o sync ficam escondidos |
@@ -367,7 +358,7 @@ Seis padrões do catálogo GoF ([Refactoring.Guru](https://refactoring.guru/desi
 - **Plano e justificativas:** [docs/padroes-de-projeto.md](docs/padroes-de-projeto.md)
 - **Estado da implementação**, atualizado a cada entregável: [docs/padroes-implementados.md](docs/padroes-implementados.md)
 
-API Gateway, Database per Service e Idempotent Receiver são padrões de arquitetura (fora do catálogo) e aparecem nas [Decisões de arquitetura](#decisões-de-arquitetura).
+API Gateway e Database per Service são padrões de arquitetura (fora do catálogo) e aparecem nas [Decisões de arquitetura](#decisões-de-arquitetura).
 
 ---
 
@@ -469,17 +460,17 @@ O detalhamento de cada passo fica em `docs/roteiro-testes.md`.
 | 1 | **3 microsserviços por responsabilidade de negócio** (Auth, Clinical, Document) | A divisão segue os contextos do domínio, e não as tabelas do banco. O Document é periférico: se cair, o atendimento continua. |
 | 2 | **Go, Java e Python** | Atende ao requisito poliglota, com cada linguagem onde é mais forte: Go para um serviço leve e muito acessado, Java para o domínio rico em padrões, Python para PDF e e-mail. |
 | 3 | **Docker Compose** | Uma execução reproduzível na VM com um único comando, sem instalar runtimes manualmente. |
-| 4 | **Monorepo** (`services/`, `apps/`, `packages/`) | Entrega única, contratos compartilhados (proto, tipos, log) e documentação centralizada. A independência entre os serviços é garantida em tempo de execução, não pela estrutura de repositórios. |
+| 4 | **Monorepo** (`services/`, `apps/`, `packages/`) | Entrega única, contratos compartilhados (tipos, log) e documentação centralizada. A independência entre os serviços é garantida em tempo de execução, não pela estrutura de repositórios. |
 | 5 | **API Gateway com Nginx** | Ponto de entrada único, sem CORS, serviços internos protegidos. |
-| 6 | **REST externo + gRPC interno** | O REST atende aos GUIs e ao Postman. O gRPC dá um contrato fortemente tipado entre linguagens na chamada Document → Clinical. |
+| 6 | **REST também na chamada interna** (gRPC descartado) | Só existe uma chamada entre serviços (document → clinical, para montar a ficha). REST reaproveita o filtro de JWT, a auditoria, o OpenAPI e os testes que o clinical já tem; gRPC traria proto, geração de código em duas linguagens, uma segunda porta e interceptors só para essa chamada. O contrato fica tipado dos dois lados: records no clinical e um Adapter com dataclasses no document. |
 | 7 | **JWT validado localmente em cada serviço** | Sem dependência síncrona do Auth em cada requisição. |
 | 8 | **Middleware de log em cada serviço + tabela única de auditoria** | Exigência do enunciado. O contrato único e o `request_id` permitem rastrear uma operação de ponta a ponta. |
 | 9 | **Um PostgreSQL com um schema por serviço** (*Database per Service* lógico) | Isolamento lógico dos dados sem o custo operacional de vários bancos. |
-| 10 | **Admin e cliente como aplicações separadas** | Usuários e arquiteturas opostos (online × offline-first), menor privilégio no dispositivo de campo, e a separação deixa clara a prova do sync (passos 13 e 15). |
-| 11 | **UUID gerado no cliente + upsert + registro do `commandId`** (*Idempotent Receiver*) | Idempotência do sync: reenviar não duplica. |
+| 10 | **Admin e cliente como aplicações separadas** | Usuários e arquiteturas opostos (online × offline-first), menor privilégio no dispositivo de campo, e a separação deixa clara a prova da sincronização (passos 13 e 15). |
+| 11 | **Sincronização no client, sobre a API REST** (sem rota de sync no backend) | O enunciado só pede criação de registros, então não há conflito a resolver no servidor. Com UUID gerado no client e 409 para id repetido, reenviar a fila já é idempotente. Um `/sync` no backend (lote, controle de versão, resolução de conflitos) foi implementado e removido: resolvia um problema que o projeto não tem. |
 | 12 | **Mailpit no ambiente de desenvolvimento** | Demonstra o envio de e-mail sem depender de um provedor externo. |
 | 13 | **Cliente como PWA (React + Dexie/IndexedDB)** | Menor risco técnico na apresentação (roda no navegador do notebook ou do celular), funciona offline via service worker, pode ser instalado como app e reaproveita a stack e o código do `admin` (React + TypeScript, `packages/shared`). |
-| 14 | **JDBC explícito (`JdbcClient`) no `clinical`, sem JPA** | O sync (E5) faz upsert com `ON CONFLICT` e controle de `version`, e as tabelas usam `text[]`, colunas geradas e entidades imutáveis. SQL explícito deixa isso visível e testável, sem mapear o modelo do Hibernate. |
+| 14 | **JDBC explícito (`JdbcClient`) no `clinical`, sem JPA** | As tabelas usam `text[]`, colunas geradas e entidades imutáveis. SQL explícito deixa isso visível e testável, sem mapear o modelo do Hibernate. |
 
 ### Decisões pendentes
 

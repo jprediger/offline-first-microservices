@@ -18,11 +18,10 @@ CREATE TABLE auth.professional (
 );
 
 -- =====================================================================
--- clinical: domínio clínico e controle do sync (dono: serviço clinical)
+-- clinical: domínio clínico (dono: serviço clinical)
 -- =====================================================================
 
 -- Mantém server_updated_at atualizado, inclusive em UPDATEs feitos direto no banco.
--- É a coluna usada pelo pull incremental (GET /sync/pull?since=...).
 CREATE FUNCTION clinical.touch_server_updated_at() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -47,12 +46,10 @@ CREATE TABLE clinical.medication (
 );
 
 -- ---------------------------------------------------------------------
--- Entidades mutáveis (podem ter conflito): patient e medical_record.
--- Colunas de sync:
---   version            controlada pelo servidor, +1 a cada gravação; o client envia a baseVersion
---   modified_at        horário da modificação no client, corrigido pelo desvio de relógio do lote
---   client_modified_at horário original informado pelo client (auditoria)
---   server_updated_at  última gravação no servidor (pull incremental)
+-- patient e medical_record. Colunas de controle:
+--   version            controlada pelo servidor, +1 a cada gravação
+--   modified_at        horário da modificação (no dispositivo, quando registrado offline)
+--   server_updated_at  última gravação no servidor
 -- ---------------------------------------------------------------------
 
 CREATE TABLE clinical.patient (
@@ -70,7 +67,6 @@ CREATE TABLE clinical.patient (
 
     version                 integer     NOT NULL DEFAULT 1,
     modified_at             timestamptz NOT NULL,
-    client_modified_at      timestamptz,
     modified_by             text        NOT NULL,             -- professional.registration
     created_at              timestamptz NOT NULL DEFAULT now(),
     created_by              text        NOT NULL,
@@ -90,7 +86,6 @@ CREATE TABLE clinical.medical_record (
 
     version                integer     NOT NULL DEFAULT 1,
     modified_at            timestamptz NOT NULL,
-    client_modified_at     timestamptz,
     modified_by            text        NOT NULL,
     created_at             timestamptz NOT NULL DEFAULT now(),
     created_by             text        NOT NULL,
@@ -189,41 +184,6 @@ CREATE TABLE clinical.medication_administration (
 );
 
 CREATE INDEX idx_medication_administration_encounter ON clinical.medication_administration (encounter_id, administered_at);
-
--- ---------------------------------------------------------------------
--- Controle do sync
--- ---------------------------------------------------------------------
-
--- Idempotent Receiver: cada comando da outbox é processado uma única vez.
--- Reenviar um lote encontra o command_id aqui e não grava de novo.
-CREATE TABLE clinical.processed_command (
-    command_id      uuid        PRIMARY KEY,
-    entity          text        NOT NULL,
-    entity_id       uuid        NOT NULL,
-    operation       text        NOT NULL CHECK (operation IN ('create', 'update')),
-    outcome         text        NOT NULL CHECK (outcome IN ('applied', 'client_applied', 'server_kept')),
-    professional_id text        NOT NULL,
-    processed_at    timestamptz NOT NULL DEFAULT now()
-);
-
--- Conflitos resolvidos pela Strategy (demonstração e auditoria).
-CREATE TABLE clinical.sync_conflict (
-    id                  bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    command_id          uuid        NOT NULL,
-    entity              text        NOT NULL CHECK (entity IN ('patient', 'medical_record')),
-    entity_id           uuid        NOT NULL,
-    strategy            text        NOT NULL,                 -- last-write-wins, server-wins, ...
-    outcome             text        NOT NULL CHECK (outcome IN ('client_applied', 'server_kept')),
-    server_version      integer     NOT NULL,
-    client_base_version integer     NOT NULL,
-    server_modified_at  timestamptz NOT NULL,
-    client_modified_at  timestamptz NOT NULL,                 -- já corrigido pelo desvio de relógio
-    clock_skew_ms       bigint,                               -- desvio aplicado (hora do servidor - sentAt do lote)
-    professional_id     text        NOT NULL,
-    resolved_at         timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_sync_conflict_entity ON clinical.sync_conflict (entity, entity_id);
 
 -- =====================================================================
 -- audit: log de acesso unificado (todos os serviços inserem; ninguém altera)

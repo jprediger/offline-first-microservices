@@ -43,14 +43,14 @@ def test_valid_token_passes_and_logs_professional(client, sink):
             "X-Real-IP": "10.0.0.15",
         },
     )
-    # A rota ainda é um esqueleto (E7), mas o JWT já deixou passar.
-    assert res.status_code == 501
-    assert res.json() == {"error": "not implemented yet"}
+    # O JWT deixou passar; o atendimento não existe no clinical (fake vazio).
+    assert res.status_code == 404
+    assert res.json() == {"error": "encounter not found"}
     [e] = sink.entries
     assert e.professional_id == "CRM12345"
     assert e.request_id == "gw-req-1" and res.headers["X-Request-ID"] == "gw-req-1"
     assert e.ip == "10.0.0.15"
-    assert (e.method, e.route, e.status) == ("POST", f"/ficha/{ENCOUNTER}/email", 501)
+    assert (e.method, e.route, e.status) == ("POST", f"/ficha/{ENCOUNTER}/email", 404)
     assert e.duration_ms >= 0
 
 

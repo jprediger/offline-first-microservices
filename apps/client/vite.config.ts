@@ -9,8 +9,8 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const gateway = env.API_BASE_URL || 'http://localhost';
   const proxy = {
-    '^/(health|auth|profissional|medicamento|pessoa|prontuario|atendimento|sync|ficha)(/|$)': gateway,
-    '^/log$': gateway,
+    '^/(health|auth|profissional|medicamento|pessoa|prontuario|atendimento|ficha)(/|$)': gateway,
+    '^/log(\\?|$)': gateway, // POST /log (logs do client) e GET /log?... (auditoria)
   };
 
   return {
@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           // Só o app shell vai para o cache. Os dados offline ficam no IndexedDB (Dexie).
-          navigateFallbackDenylist: [/^\/(health|auth|profissional|medicamento|pessoa|prontuario|atendimento|sync|ficha|log)(\/|$)/],
+          navigateFallbackDenylist: [/^\/(health|auth|profissional|medicamento|pessoa|prontuario|atendimento|ficha|log)(\/|$)/],
         },
       }),
     ],

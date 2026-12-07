@@ -8,7 +8,6 @@ import static br.univates.medicalfield.clinical.repository.Rows.uuid;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,42 +46,16 @@ public class MedicalRecordRepository {
                 .query(Boolean.class).single();
     }
 
-    public Optional<Integer> findVersion(UUID id) {
-        return jdbc.sql("SELECT version FROM clinical.medical_record WHERE id = ?").param(id).query(Integer.class)
-                .optional();
-    }
-
     public void insert(MedicalRecord r) {
-        insert(r, null);
-    }
-
-    /** @param clientModifiedAt horário original do dispositivo (auditoria do sync); null fora do sync */
-    public void insert(MedicalRecord r, OffsetDateTime clientModifiedAt) {
         jdbc.sql("""
                 INSERT INTO clinical.medical_record
                     (id, patient_id, blood_type, allergies, comorbidities, continuous_medications, notes,
-                     version, modified_at, client_modified_at, modified_by, created_at, created_by)
-                VALUES (?, ?, ?, CAST(? AS text[]), CAST(? AS text[]), CAST(? AS text[]), ?, ?, ?, ?, ?, ?, ?)
+                     version, modified_at, modified_by, created_at, created_by)
+                VALUES (?, ?, ?, CAST(? AS text[]), CAST(? AS text[]), CAST(? AS text[]), ?, ?, ?, ?, ?, ?)
                 """)
                 .params(r.id(), r.patientId(), r.bloodType(), r.allergies().toArray(String[]::new),
                         r.comorbidities().toArray(String[]::new), r.continuousMedications().toArray(String[]::new),
-                        r.notes(), r.version(), r.modifiedAt(), clientModifiedAt, r.modifiedBy(), r.createdAt(),
-                        r.createdBy())
-                .update();
-    }
-
-    /** Substitui os campos editáveis e a versão. patient_id e created_* não mudam. */
-    public void update(MedicalRecord r, OffsetDateTime clientModifiedAt) {
-        jdbc.sql("""
-                UPDATE clinical.medical_record SET
-                    blood_type = ?, allergies = CAST(? AS text[]), comorbidities = CAST(? AS text[]),
-                    continuous_medications = CAST(? AS text[]), notes = ?,
-                    version = ?, modified_at = ?, client_modified_at = ?, modified_by = ?
-                WHERE id = ?
-                """)
-                .params(r.bloodType(), r.allergies().toArray(String[]::new), r.comorbidities().toArray(String[]::new),
-                        r.continuousMedications().toArray(String[]::new), r.notes(),
-                        r.version(), r.modifiedAt(), clientModifiedAt, r.modifiedBy(), r.id())
+                        r.notes(), r.version(), r.modifiedAt(), r.modifiedBy(), r.createdAt(), r.createdBy())
                 .update();
     }
 
@@ -93,21 +66,6 @@ public class MedicalRecordRepository {
     public Optional<MedicalRecord> findByPatientId(UUID patientId) {
         return jdbc.sql(SELECT + " WHERE r.patient_id = ?").param(patientId).query(MedicalRecordRepository::map)
                 .optional();
-    }
-
-    /** Lê e trava o prontuário (só a linha dele, não a da pessoa) até o fim da transação. */
-    public Optional<MedicalRecord> findByIdForUpdate(UUID id) {
-        return jdbc.sql(SELECT + " WHERE r.id = ? FOR UPDATE OF r").param(id).query(MedicalRecordRepository::map)
-                .optional();
-    }
-
-    /** Alterados depois de {@code since} (pull incremental); null traz todos. */
-    public List<MedicalRecord> findChangedSince(OffsetDateTime since) {
-        if (since == null) {
-            return jdbc.sql(SELECT + " ORDER BY r.server_updated_at, r.id").query(MedicalRecordRepository::map).list();
-        }
-        return jdbc.sql(SELECT + " WHERE r.server_updated_at > ? ORDER BY r.server_updated_at, r.id").param(since)
-                .query(MedicalRecordRepository::map).list();
     }
 
     private static MedicalRecord map(ResultSet rs, int row) throws SQLException {

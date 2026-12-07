@@ -21,7 +21,6 @@ __pycache__/
 venv/
 
 # Código gerado a partir do proto
-services/document/app/grpc_client/generated/
 
 # IDE / SO
 .idea/

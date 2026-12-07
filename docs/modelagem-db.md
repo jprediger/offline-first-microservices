@@ -113,20 +113,21 @@ erDiagram
 
 As entidades se dividem em dois grupos, conforme a decisão de que **atendimento é imutável** (Resolução CFM 1.638/2002).
 
-### Mutáveis: podem ter conflito
+### Mutáveis
 
-`patient` e `medical_record`. Têm as colunas de sync:
+`patient` e `medical_record`. Colunas de controle:
 
 | Coluna | Papel |
 |---|---|
-| `version` | Controlada pelo servidor, +1 a cada gravação. O client envia a `baseVersion` que conhecia; se for diferente da atual, há conflito e a Strategy decide. |
-| `modified_at` | Horário da modificação no client, **corrigido** pelo desvio de relógio do lote (`hora do servidor − sentAt`). É o que o last-write-wins compara. |
-| `client_modified_at` | Horário original informado pelo client (auditoria). |
+| `version` | Controlada pelo servidor, +1 a cada gravação. |
+| `modified_at` | Horário da modificação. |
 | `modified_by`, `created_by`, `created_at` | Quem e quando. |
-| `server_updated_at` | Última gravação no servidor, mantida por trigger. Usada pelo pull incremental (`GET /sync/pull?since=`). |
+| `server_updated_at` | Última gravação no servidor, mantida por trigger. |
+
+O id é um UUID gerado pelo client e enviado no `POST`. Reenviar o mesmo comando devolve `409`, que o client trata como concluído (a sincronização fica no client, sobre a API REST).
 
 - **`patient`**: aceita vítima não identificada (`name = 'Não identificado'`, `estimated_age` no lugar de `birth_date`). `cpf` (11 dígitos) e `cns` (Cartão Nacional de Saúde, 15 dígitos) são opcionais e únicos. `email` é o destino da ficha.
-- **`medical_record`**: um por pessoa (`patient_id` único), por isso `GET /prontuario/{id}` recebe o id da pessoa. Alergias, comorbidades e medicamentos de uso contínuo são `text[]`, o que permite a estratégia extra `merge-allergies` (união das listas).
+- **`medical_record`**: um por pessoa (`patient_id` único), por isso `GET /prontuario/{id}` recebe o id da pessoa. Alergias, comorbidades e medicamentos de uso contínuo são `text[]`.
 
 ### Imutáveis: só INSERT
 
@@ -150,14 +151,7 @@ As entidades se dividem em dois grupos, conforme a decisão de que **atendimento
   INSERT INTO clinical.medication (name, presentation) VALUES ('Cetoprofeno', 'Ampola 100 mg/2 mL');
   ```
 
-  Também tem `server_updated_at` com trigger, então um `UPDATE` manual aparece no próximo pull.
-
-### Controle do sync
-
-| Tabela | Papel |
-|---|---|
-| `processed_command` | *Idempotent Receiver*: um registro por `commandId` da outbox. Reenviar um lote encontra o comando aqui e não grava de novo. |
-| `sync_conflict` | Um registro por conflito resolvido: entidade, estratégia usada, resultado (`client_applied` ou `server_kept`), versões, horários e desvio de relógio. É onde a Strategy fica visível. |
+  Também tem `server_updated_at` com trigger, então um `UPDATE` manual aparece no próximo download do client.
 
 ---
 
@@ -178,7 +172,5 @@ O client guarda no IndexedDB as mesmas entidades clínicas (E9) e a fila `outbox
 | Campo | Papel |
 |---|---|
 | `seq` | Chave auto-incremento: ordem de execução (pessoa → prontuário → atendimento) |
-| `commandId` | UUID, chave de idempotência (vira `processed_command.command_id`) |
 | `operation`, `entity`, `entityId`, `payload` | O comando em si |
-| `baseVersion` | Versão conhecida pelo client, para detectar conflito em updates |
 | `status`, `attempts`, `lastError` | Controle de reenvio |

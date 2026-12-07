@@ -18,5 +18,3 @@ server:
 medicalfield:
   jwt-secret: ${JWT_SECRET:}
   grpc-port: ${GRPC_PORT:9090}
-  sync:
-    strategy: ${SYNC_STRATEGY:last-write-wins}   # last-write-wins ou server-wins

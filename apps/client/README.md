@@ -36,7 +36,7 @@ Use o `preview` para demonstrar o modo offline: o service worker só é ativado 
 ## Como a API é acessada
 
 O navegador fala **só com `localhost`**. O servidor do Vite (`dev` e `preview`) repassa as rotas da API
-(`/auth`, `/pessoa`, `/sync`, `/log`...) para `API_BASE_URL`. Assim não há chamadas cross-origin, e o
+(`/auth`, `/pessoa`, `/log`...) para `API_BASE_URL`. Assim não há chamadas cross-origin, e o
 gateway não precisa de CORS.
 
 > O service worker e `crypto.randomUUID()` exigem contexto seguro (HTTPS ou `localhost`). Por isso,
@@ -46,7 +46,28 @@ gateway não precisa de CORS.
 
 ```
 src/
-├── db/      # Dexie (IndexedDB) e repositórios locais
-├── sync/    # outbox e estado de conectividade
-└── ui/      # telas React
+├── db/database.ts           # Dexie (IndexedDB): pessoas, prontuários, atendimentos, medicamentos, logs e outbox
+├── data/clinical-facade.ts  # Facade: o que as telas chamam (grava local + comando na outbox, numa transação)
+├── sync/
+│   ├── connectivity.ts      # Observer: rede real + chave "Simular conectividade"
+│   ├── commands.ts          # Command: um comando por POST, reconstruído da linha da outbox
+│   └── sync-engine.ts       # invoker: envia a fila, baixa os dados de apoio e envia os logs (POST /log)
+├── ui/                      # telas React (login, pessoa, prontuário, atendimento, fila)
+└── main.tsx                 # monta monitor, engine e fachada
+test/                        # vitest + fake-indexeddb
+```
+
+O cliente HTTP, as rotas da API, os tipos e a sessão (token no `localStorage`) ficam em `packages/shared`.
+
+## Como funciona o offline
+
+- **Login** precisa de rede uma vez; o token fica no `localStorage`, então recarregar a página offline abre o app direto (até o token vencer, 12 h por padrão).
+- **Gravação:** toda tela grava no IndexedDB e enfileira o `POST` na `outbox`. Online, o sync sai na hora; offline, espera.
+- **Sync** (na volta para online, ao gravar, ou em "Sincronizar agora"): reenvia a fila em ordem com o UUID do client (2xx ou 409 = feito; outro 4xx = falho, segue; rede ou 5xx = para e tenta depois; 401 = pede login, fila intacta), baixa `GET /medicamento`, `/prontuario` e `/atendimento` e envia os logs locais em `POST /log`.
+- **"Simular conectividade"** desmarcada força o modo offline: nenhuma requisição sai, e um envio em andamento é abortado.
+
+## Testes
+
+```bash
+npm test -w @medicalfield/client
 ```

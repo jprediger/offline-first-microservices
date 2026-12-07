@@ -42,28 +42,28 @@ INSERT INTO clinical.medication (name, active_ingredient, presentation, default_
 
 INSERT INTO clinical.patient (id, name, birth_date, estimated_age, sex, cpf, phone, email,
                               emergency_contact_name, emergency_contact_phone,
-                              modified_at, client_modified_at, modified_by, created_by) VALUES
+                              modified_at, modified_by, created_by) VALUES
     ('0b9c6f0e-5a7d-4d0b-9a51-2f6c1e3a1001', 'Marcos Pereira', '1971-03-14', NULL, 'male', '52998224725',
      '51999990001', 'marcos.pereira@example.com', 'Lúcia Pereira', '51999990002',
-     '2026-12-01 14:05-03', '2026-12-01 14:05-03', 'RES0001', 'RES0001'),
+     '2026-12-01 14:05-03', 'RES0001', 'RES0001'),
     ('0b9c6f0e-5a7d-4d0b-9a51-2f6c1e3a1002', 'Juliana Alves', '1994-08-22', NULL, 'female', NULL,
      '51999990003', 'juliana.alves@example.com', 'Carlos Alves', '51999990004',
-     '2026-12-03 08:40-03', '2026-12-03 08:40-03', 'COREN54321', 'COREN54321'),
+     '2026-12-03 08:40-03', 'COREN54321', 'COREN54321'),
     ('0b9c6f0e-5a7d-4d0b-9a51-2f6c1e3a1003', 'Não identificado', NULL, 30, 'male', NULL,
      NULL, NULL, NULL, NULL,
-     '2026-12-05 22:15-03', '2026-12-05 22:15-03', 'CRM12345', 'CRM12345');
+     '2026-12-05 22:15-03', 'CRM12345', 'CRM12345');
 
 INSERT INTO clinical.medical_record (id, patient_id, blood_type, allergies, comorbidities, continuous_medications, notes,
-                                     modified_at, client_modified_at, modified_by, created_by) VALUES
+                                     modified_at, modified_by, created_by) VALUES
     ('7d3e2a10-1c4b-4f6e-8b2a-6a1d0c9b2001', '0b9c6f0e-5a7d-4d0b-9a51-2f6c1e3a1001', 'O+',
      '{"dipirona"}', '{"hipertensão arterial","diabetes tipo 2"}', '{"losartana 50 mg","metformina 850 mg"}', NULL,
-     '2026-12-01 14:06-03', '2026-12-01 14:06-03', 'RES0001', 'RES0001'),
+     '2026-12-01 14:06-03', 'RES0001', 'RES0001'),
     ('7d3e2a10-1c4b-4f6e-8b2a-6a1d0c9b2002', '0b9c6f0e-5a7d-4d0b-9a51-2f6c1e3a1002', 'A-',
      '{}', '{"asma"}', '{"budesonida + formoterol"}', NULL,
-     '2026-12-03 08:41-03', '2026-12-03 08:41-03', 'COREN54321', 'COREN54321'),
+     '2026-12-03 08:41-03', 'COREN54321', 'COREN54321'),
     ('7d3e2a10-1c4b-4f6e-8b2a-6a1d0c9b2003', '0b9c6f0e-5a7d-4d0b-9a51-2f6c1e3a1003', NULL,
      '{}', '{}', '{}', 'Vítima sem documentos, encontrada inconsciente.',
-     '2026-12-05 22:16-03', '2026-12-05 22:16-03', 'CRM12345', 'CRM12345');
+     '2026-12-05 22:16-03', 'CRM12345', 'CRM12345');
 
 INSERT INTO clinical.encounter (id, patient_id, professional_id, started_at, location, latitude, longitude,
                                 chief_complaint, triage_protocol, triage_color, destination, notes, recorded_at) VALUES

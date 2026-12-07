@@ -10,8 +10,8 @@ export default defineConfig({
   server: {
     port: 5174,
     proxy: {
-      '^/(health|auth|profissional|medicamento|pessoa|prontuario|atendimento|sync|ficha)(/|$)': gateway,
-      '^/log$': gateway,
+      '^/(health|auth|profissional|medicamento|pessoa|prontuario|atendimento|ficha)(/|$)': gateway,
+      '^/log(\\?|$)': gateway, // POST /log e GET /log?... (auditoria)
     },
   },
 });

@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from app.audit.sinks import PostgresSink
+from app.audit.sinks import AsyncSink, PostgresSink
 from app.middleware.access_log import AccessLogMiddleware
 from tests.conftest import MemorySink
 from tests.test_sinks import FakeConn, sample
@@ -14,7 +14,7 @@ from tests.test_sinks import FakeConn, sample
 
 def test_close_does_not_hang_when_database_is_stuck():
     gate = threading.Event()  # nunca liberado: o banco "travou"
-    sink = PostgresSink(lambda: FakeConn([], gate=gate), capacity=1)
+    sink = AsyncSink(PostgresSink(lambda: FakeConn([], gate=gate)), capacity=1)
     sink.write(sample())
     time.sleep(0.2)  # o worker pega a primeira e trava no banco
     sink.write(sample())  # esta enche a fila

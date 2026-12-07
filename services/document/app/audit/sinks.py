@@ -60,19 +60,48 @@ def connector(url: str) -> Callable[[], Connection]:
     return lambda: psycopg.connect(url, autocommit=True, connect_timeout=3, options="-c statement_timeout=3000")
 
 
+class PostgresSink:
+    """INSERT síncrono em audit.access_log, numa conexão só, refeita depois de erro.
+
+    Sozinho, faria a requisição esperar o banco: em produção roda dentro do
+    AsyncSink (Decorator), como o JdbcAccessLogSink do clinical.
+    """
+
+    def __init__(self, connect: Callable[[], Connection]) -> None:
+        self._connect = connect
+        self._conn: Connection | None = None
+
+    def write(self, entry: AccessLogEntry) -> None:
+        try:
+            if self._conn is None:
+                self._conn = self._connect()
+            self._conn.execute(INSERT_SQL, params(entry))
+        except Exception:
+            self.close()  # a próxima escrita reconecta
+            raise
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+
+
 _STOP = object()
 
 
-class PostgresSink:
-    """INSERT em audit.access_log numa thread própria, com fila limitada.
+class AsyncSink:
+    """Decorator: põe qualquer sink numa thread própria, com fila limitada.
 
-    A requisição só enfileira e nunca espera o banco. Com a fila cheia, descarta
-    (best-effort); a cópia no stdout continua valendo. Uma conexão só, refeita
-    depois de qualquer erro. Mesma ideia do PostgresSink do auth.
+    A requisição só enfileira e nunca espera o sink decorado. Com a fila cheia,
+    descarta (best-effort); erro do decorado vai para o log do serviço. Mesma ideia
+    do AsyncAccessLogSink do clinical.
     """
 
-    def __init__(self, connect: Callable[[], Connection], capacity: int = 1024) -> None:
-        self._connect = connect
+    def __init__(self, inner: AccessLogSink, capacity: int = 1024) -> None:
+        self._inner = inner
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=capacity)
         self._lock = threading.Lock()
         self._closed = False
@@ -91,13 +120,13 @@ class PostgresSink:
                 log.warning("fila do access log cheia: entrada descartada")
 
     def close(self, timeout: float = 10) -> None:
-        """Para de aceitar entradas e espera a fila esvaziar."""
+        """Para de aceitar entradas, espera a fila esvaziar e fecha o decorado."""
         with self._lock:
             if self._closed:
                 return
             self._closed = True
         try:
-            # Com o banco travado e a fila cheia, não espera para sempre: desiste e sai.
+            # Com o destino travado e a fila cheia, não espera para sempre: desiste e sai.
             self._queue.put(_STOP, timeout=timeout)
         except queue.Full:
             log.warning("fila do access log não esvaziou no shutdown")
@@ -105,24 +134,17 @@ class PostgresSink:
         self._thread.join(timeout)
 
     def _run(self) -> None:
-        conn: Connection | None = None
         while (entry := self._queue.get()) is not _STOP:
             try:
-                if conn is None:
-                    conn = self._connect()
-                conn.execute(INSERT_SQL, _params(entry))
+                self._inner.write(entry)
             except Exception:
                 log.warning("access log não gravado no banco", exc_info=True)
-                if conn is not None:
-                    try:
-                        conn.close()
-                    except Exception:
-                        pass
-                    conn = None
-        if conn is not None:
-            conn.close()
+        close = getattr(self._inner, "close", None)
+        if close is not None:
+            close()
 
 
-def _params(e: AccessLogEntry) -> tuple[Any, ...]:
+
+def params(e: AccessLogEntry) -> tuple[Any, ...]:
     ts = e.timestamp.replace(microsecond=e.timestamp.microsecond // 1000 * 1000)  # milissegundos, como o contrato
     return (ts, e.service, e.source, e.ip, e.professional_id, e.method, e.route, e.status, e.duration_ms, e.request_id)

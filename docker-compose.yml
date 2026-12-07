@@ -26,29 +26,23 @@ services:
     restart: unless-stopped
 
   clinical:
-    build:
-      context: .                       # precisa de proto/ no contexto
-      dockerfile: services/clinical/Dockerfile
+    build: ./services/clinical
     environment:
       <<: *jwt-env
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}?currentSchema=clinical,audit
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       SERVER_PORT: "8080"
-      GRPC_PORT: "9090"
-      SYNC_STRATEGY: ${SYNC_STRATEGY:-last-write-wins}
     depends_on:
       postgres: { condition: service_healthy }
     restart: unless-stopped
 
   document:
-    build:
-      context: .                       # precisa de proto/ no contexto
-      dockerfile: services/document/Dockerfile
+    build: ./services/document
     environment:
       <<: *jwt-env
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      CLINICAL_GRPC_TARGET: clinical:9090
+      CLINICAL_URL: http://clinical:8080   # REST interno (GET /interno/ficha/{id})
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_FROM: ${SMTP_FROM:-medicalfield@localhost}

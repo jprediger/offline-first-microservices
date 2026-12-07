@@ -41,3 +41,18 @@ def test_builtin_doc_uis_are_disabled(client: TestClient):
     # A UI é o Scalar do gateway; o serviço não expõe Swagger UI nem ReDoc.
     assert client.get("/docs").status_code == 404
     assert client.get("/redoc").status_code == 404
+
+
+def test_e7_routes_document_their_errors(client: TestClient):
+    paths = client.get("/openapi.json").json()["paths"]
+    expected = {
+        ("get", "/ficha/{encounter_id}/pdf"): {"200", "400", "401", "404", "503"},
+        ("post", "/ficha/{encounter_id}/email"): {"200", "400", "401", "404", "503"},
+        ("post", "/log"): {"200", "400", "401", "503"},
+        ("get", "/log"): {"200", "400", "401", "503"},
+    }
+    for (method, path), codes in expected.items():
+        op = paths[path][method]
+        assert set(op["responses"]) == codes, f"{method.upper()} {path}: {sorted(op['responses'])}"
+        assert op["summary"] and op["description"], f"{method.upper()} {path}"
+    assert "application/pdf" in paths["/ficha/{encounter_id}/pdf"]["get"]["responses"]["200"]["content"]

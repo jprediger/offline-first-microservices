@@ -19,7 +19,7 @@ def test_postgres_sink_writes_to_access_log():
     entry = sample(None)
     entry = entry.__class__(**{**entry.__dict__, "request_id": request_id})
 
-    sink = PostgresSink(connector(URL), capacity=4)
+    sink = PostgresSink(connector(URL))
     sink.write(entry)
     sink.close()
 

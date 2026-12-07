@@ -17,8 +17,8 @@ class AccessLogEntry:
     professional_id: str | None  # None: requisição não autenticada
     method: str
     route: str  # caminho sem a query string
-    status: int
-    duration_ms: int
+    status: int | None  # None: log do client sem resposta (offline)
+    duration_ms: int | None
     request_id: str | None
 
     def to_contract(self) -> dict[str, Any]:
